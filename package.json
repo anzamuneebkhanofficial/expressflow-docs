@@ -1,6 +1,6 @@
 {
   "name": "expressflow-docs",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Generate reviewable, interactive API docs and OpenAPI from Express source code",
   "keywords": [
     "express",

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.4 - 2026-12-29
+
 - Added contributor onboarding, a Code of Conduct, and GitHub issue and pull
   request templates.
 - Replaced outdated security and support guidance and added links between the
