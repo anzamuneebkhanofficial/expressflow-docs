@@ -8,6 +8,8 @@ Generate a browsable API reference, OpenAPI files, Markdown, and a review report
 from an Express project's JavaScript or TypeScript route source—without starting
 the application.
 
+[![Desktop API reference overview](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/01-api-reference.png)](https://github.com/anzamuneebkhanofficial/expressflow-docs)
+
 ExpressFlow Docs is an **early preview**. It discovers supported route declarations
 and infers some handler details; it is not a complete contract extractor. Always
 review the generated report and compare every route and contract with your real API
@@ -16,6 +18,12 @@ Ruby on Rails applications.
 
 [Install from npm](https://www.npmjs.com/package/expressflow-docs) ·
 [Source and issue tracker](https://github.com/anzamuneebkhanofficial/expressflow-docs)
+
+> **Finding ExpressFlow Docs useful?** Please star the
+> [GitHub project](https://github.com/anzamuneebkhanofficial/expressflow-docs),
+> share it with another Express developer, or help improve it with a contribution.
+> You can also [follow the maintainer on GitHub](https://github.com/anzamuneebkhanofficial)
+> or [connect on LinkedIn](https://www.linkedin.com/in/anzamuneebkhanofficial/).
 
 ## Table of contents
 
@@ -31,8 +39,10 @@ Ruby on Rails applications.
 - [How scanning works and its limits](#how-scanning-works-and-its-limits)
 - [Troubleshooting](#troubleshooting)
 - [Screenshots](#screenshots)
-- [Development and contributing](#development-and-contributing)
+- [Contributing](#contributing)
 - [License](#license)
+- [Security](#security)
+- [Support](#support)
 
 ## What it does
 
@@ -273,8 +283,6 @@ These screenshots use the included Todo API fixture and were captured at a 1024x
 desktop viewport. They show the generated interface; they do not imply that every
 Express pattern or API contract is supported.
 
-![Desktop API reference overview](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/01-api-reference.png)
-
 ![Desktop endpoint details and response information](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/02-endpoint-details.png)
 
 ![Desktop Try Request form](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/03-try-request.png)
@@ -283,22 +291,27 @@ Express pattern or API contract is supported.
 
 ![Desktop endpoint search results](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/05-search-filter.png)
 
-## Development and contributing
+## Contributing
 
-```sh
-git clone https://github.com/anzamuneebkhanofficial/expressflow-docs.git
-cd expressflow-docs
-npm ci
-npm test
-npm run lint
-npm run build
-```
-
-Contributions and bug reports are welcome through the
-[GitHub repository](https://github.com/anzamuneebkhanofficial/expressflow-docs).
-Include a focused test for behavior changes. Do not add credentials, private API
-data, or real customer information to fixtures.
+Contributions, documentation fixes, and reproducible bug reports are welcome.
+Start with the
+[contribution guide](https://github.com/anzamuneebkhanofficial/expressflow-docs/blob/main/CONTRIBUTING.md)
+for local setup, checks, and the pull request process. Please follow the
+[Code of Conduct](https://github.com/anzamuneebkhanofficial/expressflow-docs/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Security
+
+Please report vulnerabilities privately. See the
+[security policy](https://github.com/anzamuneebkhanofficial/expressflow-docs/blob/main/SECURITY.md);
+do not post vulnerability details in a public issue.
+
+## Support
+
+For usage questions and product issues, see
+[SUPPORT.md](https://github.com/anzamuneebkhanofficial/expressflow-docs/blob/main/SUPPORT.md)
+and use the appropriate
+[GitHub issue form](https://github.com/anzamuneebkhanofficial/expressflow-docs/issues/new/choose).

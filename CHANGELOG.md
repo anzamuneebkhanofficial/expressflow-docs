@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Added contributor onboarding, a Code of Conduct, and GitHub issue and pull
+  request templates.
+- Replaced outdated security and support guidance and added links between the
+  README, npm package, and project resources.
+- Added a project preview and a brief invitation to star, share, and contribute.
+
+## 0.1.3 - 2026-12-28
+
 - Added the five-command Quick Start and documented the package's output, browser
   editing, exports, sharing, API server configuration, and CORS requirements.
 - Added `api.baseUrl` configuration for OpenAPI servers, Try request forms, and

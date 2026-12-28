@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a focused improvement to ExpressFlow Docs
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: Before submitting, search existing issues. Describe the user problem rather than only a proposed implementation.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should this solve?
+      description: Explain your use case and what is difficult today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to happen?
+      description: Describe the outcome you would find useful.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional. Mention existing workarounds or alternatives.

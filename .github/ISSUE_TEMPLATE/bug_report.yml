@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a reproducible problem with ExpressFlow Docs
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: Before submitting, search existing issues. Never include secrets or private project data.
+  - type: input
+    id: version
+    attributes:
+      label: ExpressFlow Docs version
+      placeholder: "0.1.3"
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      placeholder: "22.18.0"
+    validations:
+      required: true
+  - type: input
+    id: operating-system
+    attributes:
+      label: Operating system
+      placeholder: "Windows 11, macOS, or Linux distribution"
+    validations:
+      required: true
+  - type: input
+    id: express
+    attributes:
+      label: Express major version
+      placeholder: "4 or 5"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the command and a minimal sanitized example if needed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include relevant diagnostics with secrets removed.
+    validations:
+      required: true
