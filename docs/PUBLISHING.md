@@ -1,138 +1,103 @@
-# GitHub and npm publishing guide
+# GitHub and npm release guide
 
-This guide is for the package owner. Do not publish until the full release gates pass.
+This is the maintainer checklist for releasing ExpressFlow Docs. The public npm
+package is the installable CLI; GitHub is the source and contributor home.
 
-## 1. Create the GitHub repository
+## Check the current release
 
-In PowerShell:
+The registry is the source of truth for the public version. Check it rather than
+relying on a possibly cached package-page view:
 
 ```powershell
-cd C:\Users\anzamuneebkhan\Desktop\react_native_app\expressdoc
-git init
-git add .
-git commit -m "Initial ExpressFlow Docs MVP"
-git branch -M main
-git remote add origin https://github.com/<github-owner>/expressflow-docs.git
-git push -u origin main
+npm view expressflow-docs version
+npm view expressflow-docs repository.url
 ```
 
-Replace `<github-owner>` with the actual account or organization name.
+An npm staged release can temporarily show a `0.0.0-stage` holding page. That is
+not the operational package version. The staged package becomes public only after
+the maintainer approves it.
 
-Do not commit:
+## Prepare a patch release
 
-- `node_modules/`
-- `dist/`
-- generated documentation
-- `.env` or credentials
-- npm tarballs
+1. Update the README, changelog, and implementation together. Document only behavior
+   that is present and tested.
+2. Bump the patch version and package lock from the repository root:
 
-Add this repository URL to `package.json` before publishing.
+   ```powershell
+   npm version patch --no-git-tag-version
+   ```
 
-## 2. Configure GitHub
+3. Run release checks:
 
-In repository settings:
+   ```powershell
+   npm ci
+   npm test
+   npm run lint
+   npm run build
+   npm pack --dry-run
+   ```
 
-1. Protect `main`.
-2. Require pull requests.
-3. Require CI to pass.
-4. Disable direct release publishing from non-maintainers.
-5. Add an issue security reporting process.
+4. Inspect the dry-run listing. It should include `README.md`, `LICENSE`,
+   `CHANGELOG.md`, the `dist` CLI, and screenshots; it should not include source
+   tests, local credentials, or `node_modules`.
+5. Commit and push the source before publishing:
 
-The CI workflow must run tests, typecheck and lint on Node 22, 24 and 26.
+   ```powershell
+   git status
+   git add README.md package.json package-lock.json CHANGELOG.md docs\PUBLISHING.md src\config.ts src\cli.ts tests\phase1.test.ts
+   git commit -m "docs: improve npm package guide"
+   git push origin main
+   ```
 
-## 3. Prepare npm
+   Adjust the `git add` list if the release changes different files.
 
-1. Create or sign in to an npm account.
-2. Enable two-factor authentication.
-3. Log in locally:
+## Stage and approve the npm release
 
-```text
-npm login
-```
+Staging lets you inspect the exact package before an interactive 2FA approval:
 
-4. Verify:
-
-```text
+```powershell
 npm whoami
-npm view expressflow-docs
+npm stage publish
+npm stage list expressflow-docs
 ```
 
-An npm error saying the package does not exist is normal. An npm error caused by the
-package name being owned by someone else requires a scoped fallback:
-
-```text
-@<npm-username>/expressflow-docs
-```
-
-## 4. Clean-install test
-
-Before staging:
+Use the stage ID shown by npm to inspect the staged version, then approve it:
 
 ```powershell
-npm ci
-npm test
-npm run lint
-npm run build
-npm audit
-npm pack --dry-run
-npm pack
+npm stage view <stage-id>
+npm stage approve <stage-id>
 ```
 
-Install the generated tarball in a clean folder and test `npx expressflow-docs --help`.
+`npm stage publish` does not make the version available to the public. Approval
+requires the account's 2FA verification and publishes the staged version. Do not
+approve until the version, README, files, and package metadata are correct.
 
-## 5. Stage a new package
+For an interactive direct release instead, `npm publish` requires the account's
+publishing 2FA challenge. Do not create a long-lived token with 2FA bypass just to
+avoid that challenge.
 
-Use the npm staged publishing flow when it is available to the account:
+## Verify the published version
 
-```text
-npm stage publish
+After approval or a successful direct publish:
+
+```powershell
+npm view expressflow-docs version
+npm view expressflow-docs repository.url
+npm view expressflow-docs dist.tarball
 ```
 
-Approve the staged package with npm 2FA. Do not proceed if staged publishing is
-unavailable or the name is taken.
+The version command should show the version just released. Then install it in a
+fresh temporary consumer project and test its CLI:
 
-Do not use `npm publish` for the first release until staged publication and package
-metadata have been checked.
-
-## 6. Configure trusted publishing
-
-After the staged package exists:
-
-1. Open the package settings on npm.
-2. Add the GitHub repository as a trusted publisher.
-3. Allow the release workflow only.
-4. Do not create a long-lived npm token.
-
-GitHub Actions release workflows should use:
-
-```yaml
-permissions:
-  id-token: write
-  contents: read
+```powershell
+mkdir C:\temp\expressflow-consumer
+cd C:\temp\expressflow-consumer
+npm init -y
+npm install --save-dev expressflow-docs@latest
+npx expressflow-docs --version
+npx expressflow-docs --help
 ```
 
-Release tags and workflows must remain pinned and reviewed.
-
-## 7. Release
-
-The owner approves each release:
-
-```text
-npm publish --tag beta
-npm publish --tag latest
-```
-
-After release:
-
-1. Open the npm package page.
-2. Confirm the README renders.
-3. Confirm the licence and repository links.
-4. Install from a clean folder:
-
-```text
-npx expressflow-docs@latest --help
-npx expressflow-docs@latest scan --project C:\path\to\fixture
-```
-
-5. Test the generated offline HTML.
-6. Create a GitHub release only after the npm install works.
+Finally, open the npm package page and confirm the README, screenshots, repository
+link, version, and installation command are rendered correctly. Create a GitHub
+release for the same version after the registry install check succeeds.

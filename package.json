@@ -1,11 +1,17 @@
 {
   "name": "expressflow-docs",
-  "version": "0.1.0",
-  "description": "Make interactive API docs from your Express code without running it",
+  "version": "0.1.1",
+  "description": "Generate reviewable, interactive API docs and OpenAPI from Express source code",
   "keywords": [
     "express",
+    "expressjs",
+    "nodejs",
     "api-documentation",
+    "api-docs",
     "openapi",
+    "api-reference",
+    "rest-api",
+    "javascript",
     "typescript"
   ],
   "type": "module",

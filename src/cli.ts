@@ -87,8 +87,8 @@ async function scan(projectArg?: string): Promise<ScanResult> {
   };
 }
 
-function printText(result: ScanResult): void {
-  console.log("ExpressFlow Docs 0.1.0");
+function printText(result: ScanResult, version: string): void {
+  console.log(`ExpressFlow Docs ${version}`);
   console.log(`Project: ${result.project}   Express: ${result.expressVersion}   Files: ${result.filesScanned}`);
   console.log(`Routes found: ${result.routes.length}`);
 
@@ -176,10 +176,14 @@ Options:
   --version           Show the package version`);
 }
 
-async function printVersion(): Promise<void> {
+async function getPackageVersion(): Promise<string> {
   const packagePath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json");
   const packageJson = JSON.parse(await readFile(packagePath, "utf8")) as { version: string };
-  console.log(packageJson.version);
+  return packageJson.version;
+}
+
+async function printVersion(): Promise<void> {
+  console.log(await getPackageVersion());
 }
 
 function parseCliArgs(args: string[]) {
@@ -300,7 +304,7 @@ async function main(): Promise<number> {
   if (values.json) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else {
-    printText(result);
+    printText(result, await getPackageVersion());
   }
 
   if (result.parseErrors.length > 0) return 2;

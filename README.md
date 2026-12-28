@@ -1,103 +1,160 @@
 # ExpressFlow Docs
 
-ExpressFlow Docs scans an Express project and creates a browsable API reference,
-OpenAPI files, Markdown, a review report, and an optional ZIP archive. It reads
-JavaScript and TypeScript source statically; it does not start your server or send
-your source code to a service.
+[![npm version](https://img.shields.io/npm/v/expressflow-docs)](https://www.npmjs.com/package/expressflow-docs)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-22.18%2B%20%7C%2024.11%2B%20%7C%2026%2B-339933)](https://nodejs.org/)
 
-[NPM package](https://www.npmjs.com/package/expressflow-docs) · [GitHub
-repository](https://github.com/anzamuneebkhanofficial/expressflow-docs) ·
-[Report an issue](https://github.com/anzamuneebkhanofficial/expressflow-docs/issues)
+Generate a browsable API reference, OpenAPI files, Markdown, and a review report
+from an Express project's JavaScript or TypeScript route source—without starting
+the application.
 
-> **Early MVP, not production-complete.** ExpressFlow Docs currently recognizes
-> supported literal route declarations and only some handler details. Generated
-> contracts can be incomplete or wrong for complex applications. Review the report
-> and every route before using or sharing the output.
+ExpressFlow Docs is an **early preview**. It discovers supported route declarations
+and infers some handler details; it is not a complete contract extractor. Always
+review the generated report and compare every route and contract with your real API
+before relying on or sharing the result. It scans Express/Node.js projects, not
+Ruby on Rails applications.
+
+[Install from npm](https://www.npmjs.com/package/expressflow-docs) ·
+[Source and issue tracker](https://github.com/anzamuneebkhanofficial/expressflow-docs)
+
+## Table of contents
+
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Install and generate](#install-and-generate)
+- [Try it with a route](#try-it-with-a-route)
+- [Generated files](#generated-files)
+- [Commands](#commands)
+- [Configuration](#configuration)
+- [Add or correct API details](#add-or-correct-api-details)
+- [Review, edit, and share the reference](#review-edit-and-share-the-reference)
+- [How scanning works and its limits](#how-scanning-works-and-its-limits)
+- [Troubleshooting](#troubleshooting)
+- [Screenshots](#screenshots)
+- [Development and contributing](#development-and-contributing)
+- [License](#license)
+
+## What it does
+
+- Finds supported literal Express route declarations in JavaScript and TypeScript.
+- Builds an OpenAPI 3.1 document and validates it before writing output.
+- Creates a searchable, responsive API reference that works offline.
+- Exports OpenAPI JSON and YAML, Markdown, a JSON review report, and an optional ZIP.
+- Lets you add verified descriptions and schemas with an overrides file.
+- Lets you inspect and try requests in the browser, then edit and download documentation.
+
+The scanner reads source files as text and parses their syntax. It does **not** start
+your server, execute project code, or upload source files to a service.
 
 ## Requirements
 
 - Node.js `^22.18.0`, `^24.11.0`, or `>=26.0.0`.
-- An Express project with JavaScript or TypeScript source files.
-- Run the command from your project root (the folder containing `package.json`),
-  or pass that folder with `--project`.
+- An Express project containing JavaScript or TypeScript source.
+- Run commands from the project root (the directory with your `package.json`), or
+  pass that directory with `--project`.
 
-ExpressFlow Docs is for Express/Node.js projects. It does not scan Ruby on Rails
-applications.
+No ExpressFlow configuration is required for a first scan.
 
 ## Install and generate
 
-Install the package in your Express project:
+Install the CLI as a development dependency in the Express project you want to scan:
 
 ```sh
 npm install --save-dev expressflow-docs
 ```
 
-Then run this one command from the project root:
+From that project's root, generate the documentation:
 
 ```sh
 npx expressflow-docs
 ```
 
-It scans supported source files, validates the generated OpenAPI document, and
-writes the documentation to `expressflow-docs/`. The command does not run your
-application. Open `expressflow-docs/index.html` in a browser, or start the optional
-local preview:
+The command scans supported source files, validates the generated OpenAPI document,
+and writes `expressflow-docs/` plus `expressflow-docs.zip`. It does not start your
+API server. To browse the output locally, run:
 
 ```sh
 npx expressflow-docs preview
 ```
 
-The preview address is printed in the terminal. Keep that terminal open while using
-the preview; press Ctrl+C to stop it.
+Open the localhost URL printed in the terminal. Keep the command running while
+using the preview; press **Ctrl+C** to stop it.
 
-You can also run the package without adding it to your project:
+You can also run the scanner without adding it to a project's dependencies:
+
+```sh
+npx --yes expressflow-docs@latest --project "C:\work\my-api"
+```
+
+## Try it with a route
+
+For example, a project may contain:
+
+```js
+app.get("/todos", (_req, res) => {
+  res.status(200).json([{ id: 1, title: "Write API docs", completed: false }]);
+});
+
+app.get("/todos/:id", (req, res) => {
+  res.status(200).json({ id: Number(req.params.id), title: "Example", completed: false });
+});
+```
+
+Scan first to see the literal routes the tool recognizes:
+
+```sh
+npx expressflow-docs scan
+```
+
+Then generate the reference:
 
 ```sh
 npx expressflow-docs
 ```
 
-## What you can do in the generated reference
+The OpenAPI paths use `{id}` (for example, `/todos/{id}`), even though Express
+source uses `:id`. The scanner may infer response statuses, shapes, or request-body
+fields from supported handler code; treat those as review clues, not guaranteed
+contracts.
 
-- Browse and search detected routes and view the method, path, request clues,
-  response statuses, and response shapes the scanner could identify.
-- Use cURL, Node.js, and Fetch request examples. Templates are labeled; replace
-  placeholders and verify that each request matches your real API.
-- Open **Try request** to send a request yourself. Enter your API base URL and
-  any required body or headers. The browser may block requests unless your API
-  allows CORS.
-- Edit the API title, version, description, endpoint titles, descriptions, and
-  request/response examples in the browser. Changes are saved in that browser.
-- Download offline HTML, OpenAPI JSON, Markdown, or an overrides JSON file.
-- Share using your browser's native share option when available. Otherwise,
-  download an export and share it yourself. This package does not host public
-  documentation links.
+## Generated files
 
-Browser edits are local to that browser. They do not update files in your project
-automatically; download an export or update `expressflow.overrides.json` when you
-want to keep the changes with your project.
+By default, the output is:
+
+```text
+expressflow-docs/
+  index.html                    # searchable, offline API reference
+  assets/spec.js
+  openapi.json
+  openapi.yaml
+  routes.md
+  fix-list.md                   # reminders for details needing human review
+  report.json
+  README.txt
+  .expressflow-manifest.json    # tracks files created by the generator
+expressflow-docs.zip
+```
+
+The HTML reference is self-contained; it does not depend on a CDN or remote fonts.
+The ZIP is created unless `--no-zip` or `"zip": false` is set. ExpressFlow refuses
+to overwrite a non-empty output folder that it does not recognize. If a generated
+file was edited, it saves a backup before regenerating that file.
 
 ## Commands
 
-| Command | What it does |
-|---|---|
-| `npx expressflow-docs` | Scans the current project and generates the docs. |
-| `npx expressflow-docs scan` | Lists routes the scanner recognizes without generating docs. |
-| `npx expressflow-docs init` | Creates config and override starter files if missing. |
-| `npx expressflow-docs validate` | Validates the generated `openapi.json`. |
-| `npx expressflow-docs preview` | Serves the output folder locally at `127.0.0.1:4173`. |
+| Command | Purpose |
+| --- | --- |
+| `npx expressflow-docs` | Generate documentation from the current project. |
+| `npx expressflow-docs scan` | List routes recognized by the scanner. |
+| `npx expressflow-docs scan --json` | Print scan results as JSON. |
+| `npx expressflow-docs init` | Create starter config and override files; existing files are left untouched. |
+| `npx expressflow-docs validate` | Validate the generated `openapi.json`. Generate first. |
+| `npx expressflow-docs preview` | Serve the output folder on `127.0.0.1:4173`. |
+| `npx expressflow-docs --help` | Show CLI help. |
+| `npx expressflow-docs --version` | Print the installed version. |
 
-Supported options:
-
-- `--project <folder>` selects the project folder for `scan`, generation, `init`,
-  and `validate`.
-- `--out <folder>` selects the generated output folder or the folder served by
-  `preview`.
-- `--no-zip` skips the generated ZIP archive.
-- `--json` prints `scan` results as JSON.
-- `--help` or `-h` prints command help.
-- `--version` prints the installed package version.
-
-For example:
+Both `expressflow-docs` and the shorter `expressflow` command are installed. For
+example:
 
 ```sh
 npx expressflow-docs scan --project "C:\work\my-api" --json
@@ -106,42 +163,57 @@ npx expressflow-docs validate --project "C:\work\my-api" --out "C:\temp\my-api-d
 npx expressflow-docs preview --out "C:\temp\my-api-docs"
 ```
 
-Replace the example paths with folders on your computer.
+Options:
 
-## Generated files
+- `--project <folder>` selects the project to scan. It is also used by `init` and
+  `validate`.
+- `--out <folder>` selects the generated output folder or the folder served by
+  `preview`.
+- `--no-zip` skips ZIP creation during generation.
+- `--json` prints structured results when used with `scan`.
 
-By default, the output contains:
+Use `--help` for the installed CLI's command summary. Replace sample paths with
+paths on your machine.
 
-```text
-expressflow-docs/
-  index.html
-  assets/spec.js
-  openapi.json
-  openapi.yaml
-  routes.md
-  fix-list.md
-  report.json
-  README.txt
-  .expressflow-manifest.json
-expressflow-docs.zip
+## Configuration
+
+Run `npx expressflow-docs init` to create `expressflow.config.json` and
+`expressflow.overrides.json` in the project root. The command does not overwrite
+either file if it already exists.
+
+The currently supported `expressflow.config.json` settings are:
+
+```json
+{
+  "project": {
+    "title": "Todo API",
+    "version": "1.0.0"
+  },
+  "output": {
+    "directory": "expressflow-docs",
+    "zip": true
+  }
+}
 ```
 
-The HTML reference is self-contained and does not rely on a CDN or remote fonts.
-The ZIP is created unless `--no-zip` is supplied or ZIP output is disabled in the
-config. The manifest tracks files created by the generator. An existing non-empty
-output folder without this manifest is rejected rather than overwritten.
+- `project.title` and `project.version` set the OpenAPI document's API information.
+- `output.directory` sets the output folder; a relative path is resolved from the
+  project root.
+- `output.zip` controls whether generation also creates a ZIP archive. The
+  `--no-zip` CLI option also skips it.
+- The `--out` command-line option takes precedence over `output.directory`.
 
-## Add verified descriptions and contracts
+## Add or correct API details
 
-Static analysis may not know what a route does. Add confirmed information in
-`expressflow.overrides.json`:
+Static analysis cannot know your business meaning. Use
+`expressflow.overrides.json` to add reviewed operation descriptions or schemas:
 
 ```json
 {
   "operations": {
-    "GET /users/{id}": {
-      "summary": "Get a user",
-      "description": "Returns the public profile for one user."
+    "GET /todos/{id}": {
+      "summary": "Get a todo",
+      "description": "Returns the todo with the requested ID."
     }
   },
   "components": {
@@ -150,63 +222,92 @@ Static analysis may not know what a route does. Add confirmed information in
 }
 ```
 
-Use the method and path shown by `scan` as the operation key. Generate the docs
-again to apply the override. Overrides are information supplied by you; the scanner
-does not independently verify them.
+Use the **OpenAPI path** with `{parameter}` braces in the operation key. For
+example, Express `/todos/:id` becomes OpenAPI `/todos/{id}`. An override only applies
+when the matching method and path were generated. Regenerate the docs to apply the
+file, then review the resulting `openapi.json`.
 
-## What the scanner does and does not know
+## Review, edit, and share the reference
 
-The scanner recognizes supported literal Express route declarations such as
-`app.get("/users/:id", handler)` and reports their source locations. For handlers
-it can analyze, it may infer request fields, literal response status codes,
-response shapes, and literal response examples. Inferred details are labeled for
-review. If it cannot identify a response, the reference says **Not documented**
-rather than inventing one.
+The generated reference can show detected methods and paths, inferred request and
+response details, status codes, and example requests. It also provides:
 
-Current limitations include dynamic route paths, full multi-file router mounting
-and prefix resolution, complete middleware/authentication analysis, exhaustive
-query/header/parameter extraction, and complete request validation and error
-contract linkage. It does not guarantee discovery of every route or an accurate
-contract for complex applications. Test the output against your source and actual
-API behavior before relying on it.
+- Search across documented endpoints.
+- cURL, JavaScript Fetch, and Node.js request examples.
+- **Try request** controls for sending a request to an API you choose.
+- Browser editing for API information, endpoint descriptions, and examples.
+- Downloads for offline HTML, OpenAPI JSON, Markdown, and the overrides JSON.
+- Browser-native sharing where supported; otherwise, download a file and share it
+  yourself.
 
-The scanner does not execute the app, its scripts, configuration, middleware, or
-tests. Review generated files before sharing them.
+Try request sends traffic from your browser to the API URL you enter. The API must
+be reachable, and its CORS policy must allow the browser request. Browser edits are
+saved in that browser only; they do not change your source files. Download the
+updated files or copy reviewed changes into `expressflow.overrides.json` to keep
+them with your project.
+
+This package does not host your documentation or create public share links. Review
+all generated and edited content for secrets or internal information before
+sharing it.
+
+## How scanning works and its limits
+
+The scanner recursively reads `.js`, `.cjs`, `.mjs`, `.ts`, `.cts`, and `.mts`
+files up to 2 MB, while skipping common dependency, build, coverage, and test
+folders. It recognizes supported literal route declarations such as
+`app.get("/users/:id", handler)` and `router.route("/users").get(handler)`.
+
+It does not execute the app, middleware, config, scripts, or tests. Dynamic route
+strings, complete multi-file router mounting and prefix resolution, comprehensive
+authentication and middleware behavior, and exhaustive request/response contract
+extraction are not supported. The scanner can miss routes or infer incomplete or
+incorrect details, especially in complex applications. Check `report.json`,
+`fix-list.md`, and every generated endpoint against your implementation and live
+API before using the docs as a contract.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| No routes found | Run `npx expressflow-docs scan`; make sure you are in the project root or pass `--project`, and use literal supported route paths. |
+| A route is missing | Check whether it is built dynamically, declared in an unsupported pattern, or mounted through a multi-file router structure. |
+| Parse error | Read the file and line printed by the scanner; fix the syntax or review whether that source file is needed in the scanned project. |
+| OpenAPI validation fails | Read the reported validation details, correct the source or overrides, then generate and validate again. |
+| Output folder is rejected | Choose a new folder with `--out`, or inspect the existing files before deciding what to keep. The tool will not silently overwrite an unrecognized non-empty folder. |
+| Try request fails in the browser | Check the API URL, server availability, required headers/body, and the API's CORS settings. |
+| Command is not found | Run it with `npx expressflow-docs` from the project root, or install the package with `npm install --save-dev expressflow-docs`. |
 
 ## Screenshots
 
-These are real screenshots of the generated reference using the included Todo API
-fixture. The fixture demonstrates the interface; it is not evidence that every
-Express pattern or API contract is supported.
+Screenshots use the included Todo API fixture and show the generated interface; they
+do not imply that every Express pattern or API contract is supported.
 
-![Generated API reference](Screens/01-api-reference.png)
+![Generated API reference](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/01-api-reference.png)
 
-![Endpoint details and response information](Screens/02-endpoint-details.png)
+![Endpoint details and response information](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/02-endpoint-details.png)
 
-![Try request form](Screens/03-try-request.png)
+![Try request form](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/03-try-request.png)
 
-![Browser editing](Screens/04-editing.png)
+![Editing documentation](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/04-editing.png)
 
-![Responsive API reference](Screens/05-mobile.png)
+![Responsive API reference](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/05-mobile.png)
 
-## Local development
-
-For repository tests and package checks:
+## Development and contributing
 
 ```sh
+git clone https://github.com/anzamuneebkhanofficial/expressflow-docs.git
+cd expressflow-docs
 npm ci
 npm test
 npm run lint
 npm run build
-npm pack --dry-run
 ```
 
-These are maintainer commands. Users installing from npm do not need to run them.
+Contributions and bug reports are welcome through the
+[GitHub repository](https://github.com/anzamuneebkhanofficial/expressflow-docs).
+Include a focused test for behavior changes. Do not add credentials, private API
+data, or real customer information to fixtures.
 
-## Contributing and license
+## License
 
-Contributions are welcome through issues and pull requests in the source repository.
-Please include a focused test for behavior changes and never add secrets or private
-API data to fixtures.
-
-Licensed under the MIT License. See `LICENSE`.
+MIT. See [LICENSE](LICENSE).

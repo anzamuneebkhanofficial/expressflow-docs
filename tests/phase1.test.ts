@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import { extractLiteralRoutes } from "../src/express/routes.js";
 import { convertExpressPath, joinPaths } from "../src/express/paths.js";
 import { routesToOpenApi } from "../src/openapi.js";
 import { renderOfflineHtml } from "../src/renderer.js";
+import { initConfig } from "../src/config.js";
 
 const temporaryDirs: string[] = [];
 
@@ -67,6 +68,32 @@ describe("Phase 1 scan", () => {
 
     const files = await collectSourceFiles(dir);
     expect(files).toEqual([]);
+  });
+});
+
+describe("Project configuration", () => {
+  it("creates only supported settings and preserves existing files", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "expressflow-config-"));
+    temporaryDirs.push(dir);
+
+    await initConfig(dir);
+
+    const configPath = path.join(dir, "expressflow.config.json");
+    const overridesPath = path.join(dir, "expressflow.overrides.json");
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
+      project: { title: "", version: "1.0.0" },
+      output: { directory: "expressflow-docs", zip: true },
+    });
+    expect(JSON.parse(await readFile(overridesPath, "utf8"))).toEqual({
+      operations: {},
+      components: { schemas: {} },
+    });
+
+    await writeFile(configPath, JSON.stringify({ project: { title: "Keep me" } }));
+    await initConfig(dir);
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
+      project: { title: "Keep me" },
+    });
   });
 });
 
