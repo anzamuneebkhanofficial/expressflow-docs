@@ -279,18 +279,19 @@ API before using the docs as a contract.
 
 ## Screenshots
 
-Screenshots use the included Todo API fixture and show the generated interface; they
-do not imply that every Express pattern or API contract is supported.
+These screenshots use the included Todo API fixture and were captured at a 1024x768
+desktop viewport. They show the generated interface; they do not imply that every
+Express pattern or API contract is supported.
 
-![Generated API reference](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/01-api-reference.png)
+![Desktop API reference overview](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/01-api-reference.png)
 
-![Endpoint details and response information](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/02-endpoint-details.png)
+![Desktop endpoint details and response information](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/02-endpoint-details.png)
 
-![Try request form](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/03-try-request.png)
+![Desktop Try Request form](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/03-try-request.png)
 
-![Editing documentation](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/04-editing.png)
+![Editing API details on desktop](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/04-editing.png)
 
-![Responsive API reference](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/05-mobile.png)
+![Desktop endpoint search results](https://raw.githubusercontent.com/anzamuneebkhanofficial/expressflow-docs/main/Screens/05-search-filter.png)
 
 ## Development and contributing
 

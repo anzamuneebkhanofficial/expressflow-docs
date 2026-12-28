@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Replaced the mobile-oriented README screenshots with five desktop captures and
+  updated their labels and references for GitHub and npm documentation.
+
 ## 0.1.1
 
 - Reworked the package README with a complete install, quick-start, CLI, configuration,
