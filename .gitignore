@@ -1,0 +1,21 @@
+node_modules/
+dist/
+coverage/
+expressflow-docs/
+expressflow-docs.zip
+
+# Local environment and registry credentials
+.env
+.env.*
+!.env.example
+.npmrc
+
+# Logs, package archives, and private keys
+*.log
+*.tgz
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer

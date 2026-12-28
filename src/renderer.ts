@@ -1,0 +1,764 @@
+function escapeHtml(value: unknown): string {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function renderOfflineHtml(spec: unknown): string {
+  const document = spec as {
+    info?: { title?: string; version?: string; description?: string };
+    paths?: Record<string, Record<string, Record<string, unknown>>>;
+  };
+  const specJson = JSON.stringify(spec).replace(/</g, "\\u003c");
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src http: https:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>${escapeHtml(document.info?.title ?? "API reference")}</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: #f3f6f4;
+      --surface: #ffffff;
+      --ink: #172722;
+      --muted: #52635c;
+      --line: #d3ddd7;
+      --accent: #08745d;
+      --code: #eaf0ec;
+      --warning: #8a5700;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --paper:#141b18; --surface:#1b2520; --ink:#e7f0eb; --muted:#a8b8af; --line:#35443c; --accent:#78d6b7; --code:#111714; --warning:#f2c56b; }
+    }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif }
+    header, main { width:min(1040px,100%); margin:0 auto; padding:24px }
+    header { padding-top:48px; padding-bottom:28px; border-bottom:1px solid var(--line) }
+    .topline { display:flex; align-items:center; justify-content:space-between; gap:16px; color:var(--muted); font-size:.9rem }
+    h1 { margin:.25em 0; font-size:clamp(2rem,6vw,4rem); line-height:1.04; letter-spacing:-.045em }
+    .intro { max-width:68ch; color:var(--muted); margin:.6rem 0 1.4rem }
+    .toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+    input[type=search] { width:min(440px,100%); padding:.75rem .9rem; border:1px solid var(--line); border-radius:5px; background:var(--surface); color:var(--ink); font:inherit }
+    button,input,textarea { font:inherit }
+    button { border:1px solid var(--line); border-radius:4px; background:var(--surface); color:var(--ink); padding:.55rem .8rem; cursor:pointer }
+    button.primary { background:var(--accent); color:#fff; border-color:var(--accent) }
+    button:hover { border-color:var(--accent) }
+    .toolbar input[type=search] { flex:1 1 260px }
+    .notice { min-height:1.5em; color:var(--accent); font-size:.9rem }
+    .notice.error { color:#b42318 }
+    .editor { margin-top:18px; padding:16px; border:1px solid var(--line); border-radius:5px; background:var(--surface) }
+    .editor-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+    .field { display:grid; gap:5px; margin:9px 0 }
+    .field label { font-size:.86rem; font-weight:650 }
+    input[type=text],textarea { width:100%; min-width:0; border:1px solid var(--line); border-radius:4px; padding:.6rem .7rem; background:var(--surface); color:var(--ink) }
+    textarea { min-height:96px; resize:vertical; font: .84rem/1.5 ui-monospace,SFMono-Regular,Consolas,monospace }
+    .editor-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px }
+    .editor[hidden] { display:none }
+    .count { color:var(--muted); font-size:.9rem }
+    .operation { min-width:0; margin:0; border-bottom:1px solid var(--line); background:var(--surface) }
+    .operation:first-child { border-top:1px solid var(--line) }
+    .operation > summary { list-style:none; cursor:pointer; padding:18px 20px; display:grid; grid-template-columns:88px minmax(150px,1fr) auto; gap:16px; align-items:center }
+    .operation > summary::-webkit-details-marker { display:none }
+    .operation > summary::after { content:"+"; color:var(--muted); font-size:1.25rem }
+    .operation[open] > summary::after { content:"−" }
+    .method { font-size:.78rem; font-weight:800; letter-spacing:.06em; color:var(--accent) }
+    .route { font:600 1rem/1.4 ui-monospace,SFMono-Regular,Consolas,monospace; overflow-wrap:anywhere }
+    .summary-line { grid-column:2; color:var(--muted); font-size:.9rem; margin-top:-12px }
+    .state { border:1px solid var(--line); border-radius:999px; padding:.2rem .65rem; font-size:.78rem; white-space:nowrap; color:var(--warning) }
+    .operation-body { min-width:0; padding:0 20px 24px; display:grid; gap:22px }
+    .operation-body > section,.sample-body > section,.try-fields { min-width:0 }
+    h2 { font-size:1.15rem; margin:0 0 .25rem }
+    h3 { font-size:.96rem; margin:0 0 .55rem }
+    p { margin:.25rem 0; color:var(--muted) }
+    .section-note { font-size:.88rem; color:var(--muted) }
+    .evidence { display:inline-block; margin-left:.4rem; border:1px solid var(--line); border-radius:3px; padding:.05rem .35rem; font-size:.72rem; color:var(--warning) }
+    .table-wrap { min-width:0; max-width:100%; overflow-x:auto; border:1px solid var(--line); border-radius:4px }
+    table { width:100%; border-collapse:collapse; text-align:left; font-size:.9rem }
+    th,td { padding:.55rem .7rem; border-bottom:1px solid var(--line); vertical-align:top }
+    th { color:var(--muted); font-weight:600; background:var(--paper) }
+    tr:last-child td { border-bottom:0 }
+    code,pre { font-family:ui-monospace,SFMono-Regular,Consolas,monospace }
+    code { overflow-wrap:anywhere }
+    pre { overflow:auto; margin:0; padding:14px; border-radius:4px; background:var(--code); color:var(--ink); font-size:.84rem }
+    .response { padding:12px 0; border-top:1px solid var(--line) }
+    .response:first-of-type { border-top:0 }
+    .status-code { display:inline-block; min-width:48px; font:700 .88rem ui-monospace,SFMono-Regular,Consolas,monospace; color:var(--accent) }
+    details.sample { border:1px solid var(--line); border-radius:4px }
+    details.sample summary { padding:9px 12px; cursor:pointer; font-size:.9rem }
+    .sample-body { min-width:0; display:grid; gap:12px; padding:0 12px 12px }
+    .sample-body pre { border-radius:4px }
+    .try-result { min-height:2em; white-space:pre-wrap; overflow-wrap:anywhere }
+    .try-fields { display:grid; gap:10px }
+    .try-note { font-size:.85rem; color:var(--muted) }
+    .empty { padding:28px 4px; color:var(--muted) }
+    :focus-visible { outline:3px solid var(--accent); outline-offset:3px }
+    @media(max-width:600px) {
+      header,main { padding:18px }
+      header { padding-top:30px }
+      .operation > summary { grid-template-columns:64px minmax(0,1fr) auto; gap:9px; padding:15px 12px }
+      .operation-body { padding:0 12px 18px }
+      .summary-line { grid-column:1 / -1; margin:0 }
+      .state { grid-column:2; grid-row:2; justify-self:start }
+      .editor-grid { grid-template-columns:1fr }
+    }
+    @media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto !important; animation:none !important; transition:none !important } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topline"><span>API reference</span><span id="version"></span></div>
+    <h1 id="title"></h1>
+    <p class="intro" id="description"></p>
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="Search endpoints" aria-label="Search endpoints">
+      <button id="edit-toggle" type="button">Edit documentation</button>
+      <button id="restore-generated" type="button" hidden>Restore generated version</button>
+      <button id="download-html" type="button">Download offline HTML</button>
+      <button id="download-spec" type="button">Download OpenAPI JSON</button>
+      <button id="download-markdown" type="button">Download Markdown</button>
+      <button id="download-overrides" type="button">Download overrides</button>
+      <button id="share-docs" type="button">Share documentation</button>
+      <span class="count" id="count"></span>
+    </div>
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+    <section id="info-editor" class="editor" hidden aria-label="Edit API details"></section>
+  </header>
+  <main id="operations" aria-live="polite"></main>
+  <script id="spec-data" type="application/json">${specJson}</script>
+  <script>
+    const originalSpec = JSON.parse(document.getElementById('spec-data').textContent || '{}');
+    let spec = JSON.parse(JSON.stringify(originalSpec));
+    const methods = ['get','post','put','patch','delete','options','head'];
+    const root = document.getElementById('operations');
+    const count = document.getElementById('count');
+    const notice = document.getElementById('notice');
+    const infoEditor = document.getElementById('info-editor');
+    const storageKey = 'expressflow-docs:' + (originalSpec.info?.title || 'api');
+    let editMode = false;
+
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object' && parsed.info && parsed.paths) {
+          spec = parsed;
+        } else {
+          setNotice('Saved edits were not a valid API document; showing the generated version.', true);
+        }
+      }
+    } catch (error) {
+      setNotice('Saved edits could not be loaded: ' + error.message, true);
+    }
+
+    function setNotice(message, isError) {
+      notice.textContent = message;
+      notice.className = isError ? 'notice error' : 'notice';
+    }
+    function updateHeader() {
+      const title = spec.info?.title || 'API reference';
+      document.title = title;
+      document.getElementById('title').textContent = title;
+      document.getElementById('version').textContent = 'Version ' + (spec.info?.version || 'unknown');
+      document.getElementById('description').textContent = spec.info?.description || 'Generated from static analysis. Review inferred details before relying on them.';
+    }
+    function saveEdits() {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(spec));
+        setNotice('Changes saved in this browser. Download the updated files to share them.', false);
+      } catch (error) {
+        setNotice('Changes are visible now, but this browser could not save them: ' + error.message, true);
+      }
+    }
+    function restoreGeneratedVersion() {
+      spec = JSON.parse(JSON.stringify(originalSpec));
+      try {
+        localStorage.removeItem(storageKey);
+        setNotice('Restored the generated documentation.',false);
+      } catch (error) {
+        setNotice('Generated documentation is restored for this view, but saved edits could not be cleared: ' + error.message,true);
+      }
+      updateHeader();
+      if (editMode) renderInfoEditor();
+      draw(document.getElementById('search').value);
+    }
+
+    function element(tag, className, text) {
+      const item = document.createElement(tag);
+      if (className) item.className = className;
+      if (text !== undefined) item.textContent = text;
+      return item;
+    }
+    function labeledField(labelText, value, placeholder, multiline, role) {
+      const label = element('label','field');
+      label.append(element('span','',labelText));
+      const control = document.createElement(multiline ? 'textarea' : 'input');
+      if (!multiline) control.type = 'text';
+      control.value = value || '';
+      if (placeholder) control.placeholder = placeholder;
+      if (role) control.dataset.role = role;
+      label.append(control);
+      return label;
+    }
+    function exampleEntry(content) {
+      for (const [mediaType, media] of Object.entries(content || {})) {
+        const entries = Object.entries(media?.examples || {});
+        if (entries.length) return { mediaType, key: entries[0][0], value: entries[0][1]?.value };
+      }
+      return null;
+    }
+    function ensureMediaContent(owner) {
+      owner.content ||= {};
+      const mediaType = Object.keys(owner.content).find((key) => key === 'application/json')
+        || Object.keys(owner.content)[0]
+        || 'application/json';
+      owner.content[mediaType] ||= {};
+      return { mediaType, media: owner.content[mediaType] };
+    }
+    function setExample(owner, key, value) {
+      const selected = ensureMediaContent(owner);
+      selected.media.examples ||= {};
+      selected.media.examples[key] = {
+        summary: 'Example supplied in the documentation editor',
+        value
+      };
+    }
+    function removeExample(owner, key) {
+      for (const media of Object.values(owner.content || {})) {
+        if (media?.examples) delete media.examples[key];
+      }
+    }
+    function saveInfoEditor() {
+      const title = infoEditor.querySelector('[data-role="info-title"]').value.trim();
+      const version = infoEditor.querySelector('[data-role="info-version"]').value.trim();
+      const description = infoEditor.querySelector('[data-role="info-description"]').value.trim();
+      if (!title || !version) {
+        setNotice('Enter both an API title and version before saving.', true);
+        return;
+      }
+      spec.info ||= {};
+      spec.info.title = title;
+      spec.info.version = version;
+      spec.info.description = description;
+      updateHeader();
+      saveEdits();
+      renderInfoEditor();
+      draw(document.getElementById('search').value);
+    }
+    function renderInfoEditor() {
+      infoEditor.replaceChildren();
+      infoEditor.append(element('h2','','Edit API details'));
+      const fields = element('div','editor-grid');
+      fields.append(
+        labeledField('API title',spec.info?.title,'',false,'info-title'),
+        labeledField('Version',spec.info?.version,'',false,'info-version'),
+        labeledField('API description',spec.info?.description,'Describe what this API is for.',true,'info-description')
+      );
+      const actions = element('div','editor-actions');
+      const save = element('button','primary','Save API details');
+      save.type = 'button';
+      save.addEventListener('click',saveInfoEditor);
+      actions.append(save);
+      infoEditor.append(fields,actions);
+    }
+    function cloneDocumentHtml() {
+      const copy = document.documentElement.cloneNode(true);
+      const data = copy.querySelector('#spec-data');
+      data.textContent = JSON.stringify(spec).replace(/</g,String.fromCharCode(92) + 'u003c');
+      copy.querySelector('#info-editor').setAttribute('hidden','');
+      copy.querySelector('#restore-generated').setAttribute('hidden','');
+      copy.querySelector('#edit-toggle').textContent = 'Edit documentation';
+      copy.querySelector('#notice').textContent = '';
+      for (const editor of copy.querySelectorAll('.operation-editor')) editor.setAttribute('hidden','');
+      return '<!doctype html>\\n' + copy.outerHTML;
+    }
+    function downloadFile(name, text, type) {
+      const blob = new Blob([text],{type});
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url),1000);
+    }
+    function safeFileName(extension) {
+      const base = (spec.info?.title || 'api-reference')
+        .toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') || 'api-reference';
+      return base + extension;
+    }
+    function downloadHtml() {
+      downloadFile(safeFileName('.html'),cloneDocumentHtml(),'text/html;charset=utf-8');
+      setNotice('Downloaded the current offline HTML reference.',false);
+    }
+    function downloadSpec() {
+      downloadFile(safeFileName('.openapi.json'),JSON.stringify(spec,null,2) + '\\n','application/json;charset=utf-8');
+      setNotice('Downloaded the current OpenAPI JSON.',false);
+    }
+    function downloadMarkdown() {
+      const lines = ['# ' + (spec.info?.title || 'API reference'),''];
+      for (const [path,pathItem] of Object.entries(spec.paths || {})) {
+        for (const [method,operation] of Object.entries(pathItem)) {
+          if (!methods.includes(method)) continue;
+          lines.push('## ' + method.toUpperCase() + ' ' + path,'');
+          if (operation.summary) lines.push(operation.summary,'');
+          if (operation.description) lines.push(operation.description,'');
+          lines.push('Responses: ' + Object.keys(operation.responses || {}).join(', '),'');
+        }
+      }
+      downloadFile(safeFileName('.md'),lines.join('\\n'),'text/markdown;charset=utf-8');
+      setNotice('Downloaded the current Markdown route list.',false);
+    }
+    async function shareDocumentation() {
+      const file = new File([cloneDocumentHtml()],safeFileName('.html'),{type:'text/html'});
+      if (navigator.share && navigator.canShare && navigator.canShare({files:[file]})) {
+        try {
+          await navigator.share({title:spec.info?.title || 'API reference',text:'Offline API documentation',files:[file]});
+          setNotice('Shared the offline HTML reference.',false);
+        } catch (error) {
+          setNotice(error.name === 'AbortError' ? 'Sharing was cancelled.' : 'Could not share the file: ' + error.message,true);
+        }
+        return;
+      }
+      downloadHtml();
+      setNotice('Direct file sharing is not available in this browser. Send the downloaded HTML file or host it with your own static site.',false);
+    }
+    function responseOverrides() {
+      const operations = {};
+      for (const [path,pathItem] of Object.entries(spec.paths || {})) {
+        for (const [method,operation] of Object.entries(pathItem)) {
+          if (!methods.includes(method) || operation['x-expressflow-edited'] !== true) continue;
+          operations[method.toUpperCase() + ' ' + path] = {
+            summary: operation.summary,
+            description: operation.description,
+            ...(operation.requestBody ? {requestBody:operation.requestBody} : {}),
+            responses: operation.responses
+          };
+        }
+      }
+      return {operations:{...operations}};
+    }
+    function downloadOverrides() {
+      downloadFile('expressflow.overrides.json',JSON.stringify(responseOverrides(),null,2) + '\\n','application/json;charset=utf-8');
+      setNotice('Downloaded edited endpoint details as ExpressFlow overrides.',false);
+    }
+    function editPanel(path,method,operation) {
+      const editor = element('section','editor operation-editor');
+      editor.hidden = !editMode;
+      editor.append(element('h3','','Edit ' + method.toUpperCase() + ' ' + path));
+      const fields = element('div','editor-grid');
+      fields.append(
+        labeledField('Endpoint title',operation.summary,'',false,'summary'),
+        labeledField('Endpoint description',operation.description,'',true,'description')
+      );
+      const requestEntry = exampleEntry(operation.requestBody?.content);
+      const requestText = requestEntry ? JSON.stringify(requestEntry.value,null,2) : '';
+      const requestField = labeledField(
+        'Request body example (JSON)',
+        requestText,
+        'Leave blank if you do not have a confirmed example.',
+        true,
+        'request-example'
+      );
+      requestField.dataset.exampleKey = requestEntry?.key || 'userProvided';
+      fields.append(requestField);
+      const responseEditors = [];
+      for (const [status,response] of Object.entries(operation.responses || {})) {
+        if (status === '204') continue;
+        const entry = exampleEntry(response?.content);
+        const responseField = labeledField(
+          'Response example for ' + status + ' (JSON)',
+          entry ? JSON.stringify(entry.value,null,2) : '',
+          'Leave blank if no confirmed response example is available.',
+          true,
+          'response-example'
+        );
+        responseField.dataset.status = status;
+        responseField.dataset.exampleKey = entry?.key || 'userProvided';
+        fields.append(responseField);
+        responseEditors.push(responseField);
+      }
+      const actions = element('div','editor-actions');
+      const save = element('button','primary','Save endpoint changes');
+      save.type = 'button';
+      save.addEventListener('click',() => {
+        const bodyField = editor.querySelector('[data-role="request-example"]');
+        const bodyEditor = bodyField.closest('label');
+        const parsedExamples = [];
+        try {
+          if (bodyField.value.trim()) parsedExamples.push({kind:'request',value:JSON.parse(bodyField.value.trim())});
+          for (const responseField of responseEditors) {
+            if (responseField.querySelector('textarea').value.trim()) {
+              parsedExamples.push({
+                kind:'response',
+                status:responseField.dataset.status,
+                value:JSON.parse(responseField.querySelector('textarea').value.trim())
+              });
+            }
+          }
+        } catch (error) {
+          setNotice('Examples must be valid JSON. ' + error.message,true);
+          return;
+        }
+        operation.summary = editor.querySelector('[data-role="summary"]').value.trim();
+        operation.description = editor.querySelector('[data-role="description"]').value.trim();
+        if (bodyField.value.trim()) {
+          operation.requestBody ||= {content:{}};
+          setExample(operation.requestBody,bodyEditor.dataset.exampleKey,parsedExamples.find((item) => item.kind === 'request').value);
+        } else if (operation.requestBody) {
+          removeExample(operation.requestBody,bodyEditor.dataset.exampleKey);
+        }
+        for (const responseField of responseEditors) {
+          const response = operation.responses[responseField.dataset.status];
+          const parsed = parsedExamples.find((item) => item.kind === 'response' && item.status === responseField.dataset.status);
+          if (parsed) setExample(response,responseField.dataset.exampleKey,parsed.value);
+          else removeExample(response,responseField.dataset.exampleKey);
+        }
+        operation['x-expressflow-edited'] = true;
+        saveEdits();
+        draw(document.getElementById('search').value);
+      });
+      actions.append(save);
+      editor.append(fields,actions);
+      return editor;
+    }
+    function schemaFields(schema) {
+      if (schema?.type === 'array') return schemaFields(schema.items);
+      return Object.entries(schema?.properties || {}).map(([name, value]) => ({
+        name,
+        type: value?.type || 'Type not proven',
+        description: value?.description || 'No description supplied',
+        example: value?.example
+      }));
+    }
+    function schemaExample(schema) {
+      if (schema?.type === 'array') return [schemaExample(schema.items)];
+      if (schema?.type === 'object') {
+        return Object.fromEntries(Object.entries(schema.properties || {}).map(([name,value]) => [
+          name,
+          schemaExample(value)
+        ]));
+      }
+      if (schema?.type === 'integer') return '<integer>';
+      if (schema?.type === 'number') return '<number>';
+      if (schema?.type === 'boolean') return '<boolean>';
+      if (schema?.type === 'string') return '<string>';
+      return '<value>';
+    }
+    function addFields(parent, schema) {
+      const fields = schemaFields(schema);
+      if (!fields.length) {
+        parent.append(element('p', 'section-note', 'No field details were proven or supplied.'));
+        return;
+      }
+      const wrap = element('div', 'table-wrap');
+      const table = document.createElement('table');
+      const head = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      for (const label of ['Field','Type','Description','Example']) headRow.append(element('th','',label));
+      head.append(headRow);
+      const body = document.createElement('tbody');
+      for (const field of fields) {
+        const row = document.createElement('tr');
+        row.append(
+          element('td','',field.name),
+          element('td','',field.type),
+          element('td','',field.description),
+          element('td','',field.example === undefined ? '—' : JSON.stringify(field.example))
+        );
+        body.append(row);
+      }
+      table.append(head,body); wrap.append(table); parent.append(wrap);
+    }
+    function templateFromSchema(schema) {
+      if (schema?.type === 'array') return [templateFromSchema(schema.items)];
+      if (schema?.type === 'object') {
+        return Object.fromEntries(Object.entries(schema.properties || {}).map(([name,value]) => [
+          name,
+          templateFromSchema(value)
+        ]));
+      }
+      return '<replace with a confirmed ' + (schema?.type || 'value') + '>';
+    }
+    function pathForExample(path) {
+      return path.replace(/\\{([^}]+)\\}/g, (_, name) => '<' + name + '>');
+    }
+    function requestExample(operation) {
+      const entry = exampleEntry(operation.requestBody?.content);
+      if (entry) return entry.value;
+      const content = operation.requestBody?.content || {};
+      const firstMedia = Object.values(content)[0];
+      return firstMedia?.schema ? templateFromSchema(firstMedia.schema) : null;
+    }
+    function sampleBlock(method, path, operation) {
+      const sample = element('details','sample');
+      sample.append(element('summary','', 'Request examples (templates are not real values)'));
+      const requestBody = operation.requestBody?.content || {};
+      const mediaType = Object.keys(requestBody)[0];
+      const body = requestExample(operation);
+      let command = 'curl -X ' + method.toUpperCase() + ' "\u003cAPI_BASE_URL\u003e' + pathForExample(path) + '"';
+      let fetchOptions = '  method: "' + method.toUpperCase() + '"';
+      let nodeOptions = '  method: "' + method.toUpperCase() + '"';
+      if (body !== null) {
+        const serialized = JSON.stringify(body);
+        const quote = String.fromCharCode(39);
+        command += ' -H "Content-Type: ' + (mediaType || 'application/json') + '" -d ' + quote + serialized + quote;
+        fetchOptions += ',\\n  headers: { "Content-Type": "' + (mediaType || 'application/json') + '" },';
+        fetchOptions += '\\n  body: JSON.stringify(' + serialized + ')';
+        nodeOptions = fetchOptions;
+      }
+      const noContent = Object.prototype.hasOwnProperty.call(operation.responses || {}, '204');
+      const fetchCode = 'const API_BASE_URL = "\u003cAPI_BASE_URL\u003e";\\n' +
+        'const response = await fetch(API_BASE_URL + "' + pathForExample(path) + '", {\\n' +
+        fetchOptions + '\\n});\\n' +
+        'const result = ' + (noContent
+          ? 'response.status === 204 ? undefined : await response.json();'
+          : 'await response.json();');
+      const nodeCode = 'const API_BASE_URL = "\u003cAPI_BASE_URL\u003e";\\n' +
+        'const response = await fetch(API_BASE_URL + "' + pathForExample(path) + '", {\\n' +
+        nodeOptions + '\\n});\\n' +
+        'console.log(response.status, await response.text());';
+      const sampleBody = element('div','sample-body');
+      const curlSection = element('section','');
+      curlSection.append(element('h3','','cURL'));
+      const curlPre = element('pre',''); curlPre.textContent = command; curlSection.append(curlPre);
+      const fetchSection = element('section','');
+      fetchSection.append(element('h3','','JavaScript fetch'));
+      const fetchPre = element('pre',''); fetchPre.textContent = fetchCode; fetchSection.append(fetchPre);
+      const nodeSection = element('section','');
+      nodeSection.append(element('h3','','Node.js'));
+      const nodePre = element('pre',''); nodePre.textContent = nodeCode; nodeSection.append(nodePre);
+      sampleBody.append(curlSection,fetchSection,nodeSection);
+      sample.append(sampleBody);
+      return sample;
+    }
+    function tryRequestBlock(path,method,operation) {
+      const panel = element('details','sample');
+      panel.append(element('summary','','Try request'));
+      const content = element('div','sample-body');
+      content.append(element('p','try-note','Enter your API base URL and optional headers. The request runs only when you select Send request. The browser may require your API to allow CORS.'));
+      const fields = element('div','try-fields');
+      fields.append(labeledField('API base URL','','For example, the origin where your API is running.',false,'base-url'));
+      for (const parameter of operation.parameters || []) {
+        if (parameter.in === 'path' || parameter.in === 'query') {
+          fields.append(labeledField(
+            (parameter.in === 'path' ? 'Path' : 'Query') + ' parameter: ' + parameter.name,
+            '',
+            parameter.required ? 'Required' : 'Optional',
+            false,
+            'parameter-' + parameter.in + '-' + parameter.name
+          ));
+        }
+      }
+      const requestEntry = exampleEntry(operation.requestBody?.content);
+      fields.append(labeledField(
+        'Optional request body (JSON)',
+        requestEntry ? JSON.stringify(requestEntry.value,null,2) : '',
+        'Enter a real request body if this endpoint needs one.',
+        true,
+        'request-body'
+      ));
+      fields.append(labeledField(
+        'Optional headers (JSON object)',
+        '',
+        '{"Authorization":"Bearer <your-token>"}',
+        true,
+        'headers'
+      ));
+      const actions = element('div','editor-actions');
+      const send = element('button','primary','Send request');
+      send.type = 'button';
+      const result = element('pre','try-result','No request sent.');
+      send.addEventListener('click',async () => {
+        send.disabled = true;
+        result.textContent = 'Sending request…';
+        try {
+          const base = fields.querySelector('[data-role="base-url"]').value.trim().replace(/\\/+$/,'');
+          if (!base) throw new Error('Enter your API base URL first.');
+          let routePath = path.replace(/\\{([^}]+)\\}/g,(_,name) => {
+            const input = fields.querySelector('[data-role="parameter-path-' + name + '"]');
+            if (!input || !input.value.trim()) throw new Error('Enter a value for path parameter ' + name + '.');
+            return encodeURIComponent(input.value.trim());
+          });
+          const url = new URL(base + routePath);
+          for (const parameter of operation.parameters || []) {
+            if (parameter.in === 'query') {
+              const input = fields.querySelector('[data-role="parameter-query-' + parameter.name + '"]');
+              if (input?.value) url.searchParams.set(parameter.name,input.value);
+            }
+          }
+          let headers = {};
+          const headerText = fields.querySelector('[data-role="headers"]').value.trim();
+          if (headerText) {
+            const parsedHeaders = JSON.parse(headerText);
+            if (!parsedHeaders || typeof parsedHeaders !== 'object' || Array.isArray(parsedHeaders)) {
+              throw new Error('Optional headers must be a JSON object.');
+            }
+            headers = Object.fromEntries(Object.entries(parsedHeaders).map(([key,value]) => [key,String(value)]));
+          }
+          const bodyText = fields.querySelector('[data-role="request-body"]').value.trim();
+          const init = {method:method.toUpperCase(),headers};
+          if (bodyText) {
+            JSON.parse(bodyText);
+            if (!Object.keys(headers).some((key) => key.toLowerCase() === 'content-type')) {
+              headers['Content-Type'] = 'application/json';
+            }
+            init.body = bodyText;
+          }
+          const response = await fetch(url.toString(),init);
+          const responseText = await response.text();
+          result.textContent = response.status + ' ' + response.statusText +
+            (response.headers.get('content-type') ? '\\nContent-Type: ' + response.headers.get('content-type') : '') +
+            (responseText ? '\\n\\n' + responseText : '\\n\\nNo response body.');
+        } catch (error) {
+          result.textContent = 'Request failed: ' + error.message +
+            '\\nCheck the URL, server availability, browser CORS settings, and request details.';
+        } finally {
+          send.disabled = false;
+        }
+      });
+      actions.append(send);
+      content.append(fields,actions,result);
+      panel.append(content);
+      return panel;
+    }
+    function operationElement(path, method, operation) {
+      const details = document.createElement('details');
+      details.className = 'operation';
+      details.dataset.operationKey = method.toUpperCase() + ' ' + path;
+      const summary = document.createElement('summary');
+      summary.append(element('span','method',method.toUpperCase()), element('code','route',path));
+      const responses = operation.responses || {};
+      const hasUnknown = Object.prototype.hasOwnProperty.call(responses,'default');
+      const hasClue = operation.requestBody?.['x-expressflow-evidence'] === 'clue';
+      const needsReview = hasClue || operation['x-expressflow-review'] === true ||
+        Object.values(responses).some((response) => response?.['x-expressflow-evidence'] !== 'explicit');
+      summary.append(element('span','state',hasUnknown ? 'Not documented' : needsReview ? 'Needs review' : 'Documented'));
+      if (operation.summary) summary.append(element('span','summary-line',operation.summary));
+      details.append(summary);
+
+      const body = element('div','operation-body');
+      const overview = element('section','');
+      overview.append(element('h2','',operation.summary || method.toUpperCase() + ' ' + path));
+      if (operation.description) overview.append(element('p','',operation.description));
+      body.append(overview);
+
+      const parameters = operation.parameters || [];
+      if (parameters.length) {
+        const section = element('section','');
+        section.append(element('h3','','Path parameters'));
+        const tableWrap = element('div','table-wrap');
+        const table = document.createElement('table');
+        const tableBody = document.createElement('tbody');
+        for (const parameter of parameters) {
+          const row = document.createElement('tr');
+          row.append(
+            element('td','',parameter.name || ''),
+            element('td','',parameter.schema?.type || 'unknown'),
+            element('td','',parameter.required ? 'Required' : 'Optional')
+          );
+          tableBody.append(row);
+        }
+        table.append(tableBody); tableWrap.append(table); section.append(tableWrap); body.append(section);
+      }
+
+      if (operation.requestBody) {
+        const section = element('section','');
+        const heading = element('h3','','Request body');
+        heading.append(element('span','evidence',operation.requestBody['x-expressflow-evidence'] === 'clue' ? 'Code clue — verify' : 'Documented'));
+        section.append(heading);
+        if (operation.requestBody.description) section.append(element('p','section-note',operation.requestBody.description));
+        for (const [mediaType, media] of Object.entries(operation.requestBody.content || {})) {
+          section.append(element('p','section-note','Content type: ' + mediaType));
+          addFields(section, media?.schema);
+        }
+        body.append(section);
+      }
+
+      const responseSection = element('section','');
+      responseSection.append(element('h3','','Responses'));
+      for (const [status, response] of Object.entries(responses)) {
+        const responseBlock = element('div','response');
+        responseBlock.append(element('span','status-code',status), element('strong','',response?.description || 'Response'));
+        if (response?.content) {
+          for (const [mediaType, media] of Object.entries(response.content)) {
+            responseBlock.append(element('p','section-note','Content type: ' + mediaType));
+            addFields(responseBlock, media?.schema);
+            for (const example of Object.values(media?.examples || {})) {
+              responseBlock.append(element('p','section-note',example?.summary || 'Example response from literal code'));
+              const examplePre = element('pre','');
+              examplePre.textContent = JSON.stringify(example?.value, null, 2);
+              responseBlock.append(examplePre);
+            }
+            if (!Object.keys(media?.examples || {}).length && media?.schema) {
+              responseBlock.append(element('p','section-note','Response shape preview; placeholders are not literal values.'));
+              const shapePre = element('pre','');
+              shapePre.textContent = JSON.stringify(schemaExample(media.schema), null, 2);
+              responseBlock.append(shapePre);
+            }
+          }
+        } else if (status === '204') {
+          responseBlock.append(element('p','section-note','This response has no body.'));
+        } else if (status === 'default') {
+          responseBlock.append(element('p','section-note','Add a response description and schema in your overrides.'));
+        }
+        responseSection.append(responseBlock);
+      }
+      body.append(
+        responseSection,
+        sampleBlock(method,path,operation),
+        tryRequestBlock(path,method,operation),
+        editPanel(path,method,operation)
+      );
+      details.append(body);
+      return details;
+    }
+
+    function draw(query) {
+      const openOperations = new Set([...root.querySelectorAll('details.operation[open]')]
+        .map((item) => item.dataset.operationKey));
+      root.replaceChildren();
+      const found = [];
+      for (const [path, pathItem] of Object.entries(spec.paths || {})) {
+        for (const [method, operation] of Object.entries(pathItem)) {
+          if (!methods.includes(method)) continue;
+          const searchable = (method + ' ' + path + ' ' + (operation.summary || '') + ' ' + (operation.description || '')).toLowerCase();
+          if (!searchable.includes(query.toLowerCase())) continue;
+          found.push({path,method,operation});
+        }
+      }
+      found.sort((a,b) => a.path.localeCompare(b.path) || methods.indexOf(a.method) - methods.indexOf(b.method));
+      count.textContent = found.length + (found.length === 1 ? ' endpoint' : ' endpoints');
+      if (!found.length) {
+        root.append(element('p','empty','No endpoints match this search.'));
+        return;
+      }
+      for (const item of found) {
+        const operation = operationElement(item.path,item.method,item.operation);
+        operation.open = openOperations.has(operation.dataset.operationKey);
+        root.append(operation);
+      }
+    }
+    document.getElementById('search').addEventListener('input', event => draw(event.target.value));
+    document.getElementById('edit-toggle').addEventListener('click',event => {
+      editMode = !editMode;
+      event.target.textContent = editMode ? 'Finish editing' : 'Edit documentation';
+      infoEditor.hidden = !editMode;
+      document.getElementById('restore-generated').hidden = !editMode;
+      if (editMode) renderInfoEditor();
+      draw(document.getElementById('search').value);
+    });
+    document.getElementById('restore-generated').addEventListener('click',restoreGeneratedVersion);
+    document.getElementById('download-html').addEventListener('click',downloadHtml);
+    document.getElementById('download-spec').addEventListener('click',downloadSpec);
+    document.getElementById('download-markdown').addEventListener('click',downloadMarkdown);
+    document.getElementById('download-overrides').addEventListener('click',downloadOverrides);
+    document.getElementById('share-docs').addEventListener('click',shareDocumentation);
+    updateHeader();
+    draw('');
+  </script>
+</body>
+</html>`;
+}
