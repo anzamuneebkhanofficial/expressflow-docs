@@ -1,0 +1,21 @@
+name: Question or help
+description: Ask a usage question about ExpressFlow Docs
+title: "[Question]: "
+body:
+  - type: markdown
+    attributes:
+      value: Search existing issues first. Share only sanitized details; do not include private project data or secrets.
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to do?
+      description: Explain what you expected and where you are stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Relevant context
+      description: Include the ExpressFlow Docs and Node.js versions and any relevant sanitized diagnostics.
+    validations:
+      required: true
