@@ -21,10 +21,10 @@ Ruby on Rails applications.
 
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
-- [Install and generate](#install-and-generate)
+- [Quick Start](#quick-start)
 - [Try it with a route](#try-it-with-a-route)
 - [Generated files](#generated-files)
-- [Commands](#commands)
+- [Additional commands](#additional-commands)
 - [Configuration](#configuration)
 - [Add or correct API details](#add-or-correct-api-details)
 - [Review, edit, and share the reference](#review-edit-and-share-the-reference)
@@ -53,38 +53,28 @@ your server, execute project code, or upload source files to a service.
 - Run commands from the project root (the directory with your `package.json`), or
   pass that directory with `--project`.
 
-No ExpressFlow configuration is required for a first scan.
+This package scans Express projects; it does not scan Ruby on Rails applications.
+ExpressFlow configuration is optional for the first scan.
 
-## Install and generate
+## Quick Start
 
-Install the CLI as a development dependency in the Express project you want to scan:
+Run these five commands, in order, from the Express API project. Replace the
+example directory with the path to the project containing your `package.json`.
+Use your platform's path syntax in the first command.
 
-```sh
+```powershell
+cd "C:\path\to\your-express-api"
 npm install --save-dev expressflow-docs
-```
-
-From that project's root, generate the documentation:
-
-```sh
+npx expressflow-docs scan
 npx expressflow-docs
-```
-
-The command scans supported source files, validates the generated OpenAPI document,
-and writes `expressflow-docs/` plus `expressflow-docs.zip`. It does not start your
-API server. To browse the output locally, run:
-
-```sh
 npx expressflow-docs preview
 ```
 
-Open the localhost URL printed in the terminal. Keep the command running while
-using the preview; press **Ctrl+C** to stop it.
-
-You can also run the scanner without adding it to a project's dependencies:
-
-```sh
-npx --yes expressflow-docs@latest --project "C:\work\my-api"
-```
+`scan` lists routes the static scanner recognizes. The next command generates and
+validates the documentation into `expressflow-docs/` and creates
+`expressflow-docs.zip` by default. `preview` prints a local URL; keep it running
+while viewing the docs and press **Ctrl+C** to stop it. Generation does not start
+your API server.
 
 ## Try it with a route
 
@@ -98,18 +88,6 @@ app.get("/todos", (_req, res) => {
 app.get("/todos/:id", (req, res) => {
   res.status(200).json({ id: Number(req.params.id), title: "Example", completed: false });
 });
-```
-
-Scan first to see the literal routes the tool recognizes:
-
-```sh
-npx expressflow-docs scan
-```
-
-Then generate the reference:
-
-```sh
-npx expressflow-docs
 ```
 
 The OpenAPI paths use `{id}` (for example, `/todos/{id}`), even though Express
@@ -140,30 +118,21 @@ The ZIP is created unless `--no-zip` or `"zip": false` is set. ExpressFlow refus
 to overwrite a non-empty output folder that it does not recognize. If a generated
 file was edited, it saves a backup before regenerating that file.
 
-## Commands
+## Additional commands
 
-| Command | Purpose |
-| --- | --- |
-| `npx expressflow-docs` | Generate documentation from the current project. |
-| `npx expressflow-docs scan` | List routes recognized by the scanner. |
-| `npx expressflow-docs scan --json` | Print scan results as JSON. |
-| `npx expressflow-docs init` | Create starter config and override files; existing files are left untouched. |
-| `npx expressflow-docs validate` | Validate the generated `openapi.json`. Generate first. |
-| `npx expressflow-docs preview` | Serve the output folder on `127.0.0.1:4173`. |
-| `npx expressflow-docs --help` | Show CLI help. |
-| `npx expressflow-docs --version` | Print the installed version. |
+After the Quick Start, use these commands when needed:
 
-Both `expressflow-docs` and the shorter `expressflow` command are installed. For
-example:
-
-```sh
+```powershell
 npx expressflow-docs scan --project "C:\work\my-api" --json
-npx expressflow-docs --project "C:\work\my-api" --out "C:\temp\my-api-docs" --no-zip
+npx expressflow-docs init
 npx expressflow-docs validate --project "C:\work\my-api" --out "C:\temp\my-api-docs"
 npx expressflow-docs preview --out "C:\temp\my-api-docs"
+npx expressflow-docs --help
+npx expressflow-docs --version
 ```
 
-Options:
+Both `expressflow-docs` and the shorter `expressflow` command are installed.
+Available options:
 
 - `--project <folder>` selects the project to scan. It is also used by `init` and
   `validate`.
@@ -187,7 +156,11 @@ The currently supported `expressflow.config.json` settings are:
 {
   "project": {
     "title": "Todo API",
-    "version": "1.0.0"
+    "version": "1.0.0",
+    "description": "A task management API"
+  },
+  "api": {
+    "baseUrl": "http://localhost:3000"
   },
   "output": {
     "directory": "expressflow-docs",
@@ -196,7 +169,12 @@ The currently supported `expressflow.config.json` settings are:
 }
 ```
 
-- `project.title` and `project.version` set the OpenAPI document's API information.
+- `project.title`, `project.version`, and `project.description` set the OpenAPI
+  document's API information.
+- `api.baseUrl` sets the API server URL in the generated OpenAPI document and
+  pre-fills the browser's Try request form and request examples. Use an absolute
+  HTTP or HTTPS URL without credentials, query strings, or fragments. Put
+  authentication in request headers, not in this URL.
 - `output.directory` sets the output folder; a relative path is resolved from the
   project root.
 - `output.zip` controls whether generation also creates a ZIP archive. The
@@ -210,6 +188,11 @@ Static analysis cannot know your business meaning. Use
 
 ```json
 {
+  "info": {
+    "title": "Todo API",
+    "version": "1.0.0",
+    "description": "A task management API."
+  },
   "operations": {
     "GET /todos/{id}": {
       "summary": "Get a todo",
@@ -222,8 +205,9 @@ Static analysis cannot know your business meaning. Use
 }
 ```
 
-Use the **OpenAPI path** with `{parameter}` braces in the operation key. For
-example, Express `/todos/:id` becomes OpenAPI `/todos/{id}`. An override only applies
+Use `info` to set the API title, version, or description. Use the **OpenAPI path**
+with `{parameter}` braces in an operation key. For example, Express
+`/todos/:id` becomes OpenAPI `/todos/{id}`. An operation override only applies
 when the matching method and path were generated. Regenerate the docs to apply the
 file, then review the resulting `openapi.json`.
 
@@ -234,21 +218,27 @@ response details, status codes, and example requests. It also provides:
 
 - Search across documented endpoints.
 - cURL, JavaScript Fetch, and Node.js request examples.
-- **Try request** controls for sending a request to an API you choose.
+- **Try request** controls for sending an HTTP request to your API from the browser.
 - Browser editing for API information, endpoint descriptions, and examples.
-- Downloads for offline HTML, OpenAPI JSON, Markdown, and the overrides JSON.
-- Browser-native sharing where supported; otherwise, download a file and share it
-  yourself.
+- **Restore original generated version** resets the page to the generated baseline
+  and removes edits saved in the current browser.
+- Downloads for offline HTML, OpenAPI JSON, full Markdown, and a JSON overrides
+  file for supported edits.
+- **Share offline HTML file** uses browser file sharing where available; otherwise
+  it downloads the HTML file so you can attach or host it yourself.
 
-Try request sends traffic from your browser to the API URL you enter. The API must
-be reachable, and its CORS policy must allow the browser request. Browser edits are
-saved in that browser only; they do not change your source files. Download the
-updated files or copy reviewed changes into `expressflow.overrides.json` to keep
-them with your project.
+Try request sends traffic from your browser to the configured API URL. The API
+must be reachable and allow the documentation's origin through CORS. Browser edits
+are saved in that browser only; they do not change your source files. OpenAPI JSON,
+Markdown, and offline HTML downloads use the current on-screen edits. Export edits
+to JSON, review them, and place supported fields in `expressflow.overrides.json`
+to keep those changes in the project when regenerating.
 
-This package does not host your documentation or create public share links. Review
-all generated and edited content for secrets or internal information before
-sharing it.
+Offline HTML is a portable copy of the current reference that can be opened locally.
+OpenAPI JSON can be imported into API tools such as Swagger UI or Postman.
+Markdown can be opened in any text or Markdown editor and previewed offline. The
+share action does not host docs or create a public link. Review generated content
+for secrets or internal information before sharing.
 
 ## How scanning works and its limits
 

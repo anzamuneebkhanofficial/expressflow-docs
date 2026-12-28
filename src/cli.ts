@@ -11,7 +11,13 @@ import { extractMountPrefixes } from "./express/routes.js";
 import { extractContractHints, type ContractHints } from "./adapters/contracts.js";
 import { routesToOpenApi } from "./openapi.js";
 import { exportGenerated, renderRoutesMarkdown } from "./exporter.js";
-import { initConfig, readJsonFile, type ExpressFlowConfig, type ExpressFlowOverrides } from "./config.js";
+import {
+  initConfig,
+  normalizeApiBaseUrl,
+  readJsonFile,
+  type ExpressFlowConfig,
+  type ExpressFlowOverrides,
+} from "./config.js";
 import { createServer } from "node:http";
 import { stat } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
@@ -117,6 +123,9 @@ function mergeOverrides(
   overrides: ExpressFlowOverrides | null,
 ): ReturnType<typeof routesToOpenApi> {
   if (!overrides) return spec;
+  if (overrides.info) {
+    spec.info = { ...spec.info, ...overrides.info };
+  }
   if (overrides.components?.schemas) {
     spec.components ??= {};
     spec.components.schemas = overrides.components.schemas;
@@ -318,6 +327,15 @@ async function main(): Promise<number> {
     config?.project?.title || `${result.project} API`,
     config?.project?.version || "1.0.0",
   );
+  if (config?.project?.description?.trim()) {
+    spec.info.description = config.project.description.trim();
+  }
+  const configuredApiBaseUrl = config?.api?.baseUrl;
+  if (configuredApiBaseUrl !== undefined && typeof configuredApiBaseUrl !== "string") {
+    throw new Error("expressflow.config.json: api.baseUrl must be a string.");
+  }
+  const apiBaseUrl = configuredApiBaseUrl?.trim();
+  if (apiBaseUrl) spec.servers = [{ url: normalizeApiBaseUrl(apiBaseUrl) }];
   spec = mergeOverrides(spec, overrides);
   if (Object.keys(result.contracts.schemas).length > 0) {
     spec.components.schemas = {

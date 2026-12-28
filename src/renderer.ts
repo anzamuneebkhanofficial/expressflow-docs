@@ -1,3 +1,5 @@
+import { renderApiMarkdown } from "./markdown.js";
+
 function escapeHtml(value: unknown): string {
   return String(value)
     .replace(/&/g, "&amp;")
@@ -9,6 +11,7 @@ function escapeHtml(value: unknown): string {
 export function renderOfflineHtml(spec: unknown): string {
   const document = spec as {
     info?: { title?: string; version?: string; description?: string };
+    servers?: Array<{ url: string }>;
     paths?: Record<string, Record<string, Record<string, unknown>>>;
   };
   const specJson = JSON.stringify(spec).replace(/</g, "\\u003c");
@@ -51,6 +54,10 @@ export function renderOfflineHtml(spec: unknown): string {
     .notice { min-height:1.5em; color:var(--accent); font-size:.9rem }
     .notice.error { color:#b42318 }
     .editor { margin-top:18px; padding:16px; border:1px solid var(--line); border-radius:5px; background:var(--surface) }
+    .feature-help { margin-top:12px; color:var(--muted); font-size:.88rem }
+    .feature-help summary { cursor:pointer; font-weight:650 }
+    .feature-help ul { margin:.5rem 0 0; padding-left:1.3rem }
+    .feature-help li { margin:.25rem 0 }
     .editor-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
     .field { display:grid; gap:5px; margin:9px 0 }
     .field label { font-size:.86rem; font-weight:650 }
@@ -116,20 +123,31 @@ export function renderOfflineHtml(spec: unknown): string {
     <div class="toolbar">
       <input id="search" type="search" placeholder="Search endpoints" aria-label="Search endpoints">
       <button id="edit-toggle" type="button">Edit documentation</button>
-      <button id="restore-generated" type="button" hidden>Restore generated version</button>
+      <button id="restore-generated" type="button" hidden>Restore original generated version</button>
       <button id="download-html" type="button">Download offline HTML</button>
       <button id="download-spec" type="button">Download OpenAPI JSON</button>
-      <button id="download-markdown" type="button">Download Markdown</button>
-      <button id="download-overrides" type="button">Download overrides</button>
-      <button id="share-docs" type="button">Share documentation</button>
+      <button id="download-markdown" type="button">Download full Markdown</button>
+      <button id="download-overrides" type="button">Export edits for regeneration</button>
+      <button id="share-docs" type="button">Share offline HTML file</button>
       <span class="count" id="count"></span>
     </div>
+    <details class="feature-help">
+      <summary>What downloads and sharing do</summary>
+      <ul>
+        <li><strong>Offline HTML:</strong> a complete page you can open in a browser without hosting.</li>
+        <li><strong>OpenAPI JSON:</strong> the current API document for tools such as Swagger UI and Postman.</li>
+        <li><strong>Markdown:</strong> the current reference, including parameters, request bodies, response details, and examples.</li>
+        <li><strong>Export edits:</strong> a JSON overrides file to keep supported changes in your project and apply them on regeneration; it does not overwrite files.</li>
+        <li><strong>Share:</strong> sends or downloads an offline HTML file. It does not create a public link or host your docs.</li>
+      </ul>
+    </details>
     <p id="notice" class="notice" role="status" aria-live="polite"></p>
     <section id="info-editor" class="editor" hidden aria-label="Edit API details"></section>
   </header>
   <main id="operations" aria-live="polite"></main>
   <script id="spec-data" type="application/json">${specJson}</script>
   <script>
+    const renderApiMarkdown = ${renderApiMarkdown.toString()};
     const originalSpec = JSON.parse(document.getElementById('spec-data').textContent || '{}');
     let spec = JSON.parse(JSON.stringify(originalSpec));
     const methods = ['get','post','put','patch','delete','options','head'];
@@ -139,6 +157,8 @@ export function renderOfflineHtml(spec: unknown): string {
     const infoEditor = document.getElementById('info-editor');
     const storageKey = 'expressflow-docs:' + (originalSpec.info?.title || 'api');
     let editMode = false;
+    let lastSearch = '';
+    const dirtyEditors = new Set();
 
     try {
       const saved = localStorage.getItem(storageKey);
@@ -168,13 +188,15 @@ export function renderOfflineHtml(spec: unknown): string {
     function saveEdits() {
       try {
         localStorage.setItem(storageKey, JSON.stringify(spec));
-        setNotice('Changes saved in this browser. Download the updated files to share them.', false);
+        setNotice('Saved in this browser. Downloads and sharing use this version; export edits to keep them in your project.', false);
       } catch (error) {
-        setNotice('Changes are visible now, but this browser could not save them: ' + error.message, true);
+        setNotice('Changes are visible now, but this browser could not save them. Reloading may discard them. ' + error.message, true);
       }
     }
     function restoreGeneratedVersion() {
+      if (!window.confirm('Restore the original generated documentation and remove saved edits from this browser? This cannot be undone.')) return;
       spec = JSON.parse(JSON.stringify(originalSpec));
+      dirtyEditors.clear();
       try {
         localStorage.removeItem(storageKey);
         setNotice('Restored the generated documentation.',false);
@@ -185,6 +207,18 @@ export function renderOfflineHtml(spec: unknown): string {
       if (editMode) renderInfoEditor();
       draw(document.getElementById('search').value);
     }
+
+    function fieldValue(fields, role) {
+      return [...fields.querySelectorAll('[data-role]')]
+        .find((field) => field.dataset.role === role);
+    }
+    infoEditor.addEventListener('input',() => dirtyEditors.add('info'));
+    root.addEventListener('input',event => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const editor = target.closest('.operation-editor');
+      if (editor?.dataset.operationKey) dirtyEditors.add(editor.dataset.operationKey);
+    });
 
     function element(tag, className, text) {
       const item = document.createElement(tag);
@@ -244,6 +278,7 @@ export function renderOfflineHtml(spec: unknown): string {
       spec.info.version = version;
       spec.info.description = description;
       updateHeader();
+      dirtyEditors.delete('info');
       saveEdits();
       renderInfoEditor();
       draw(document.getElementById('search').value);
@@ -251,6 +286,7 @@ export function renderOfflineHtml(spec: unknown): string {
     function renderInfoEditor() {
       infoEditor.replaceChildren();
       infoEditor.append(element('h2','','Edit API details'));
+      infoEditor.append(element('p','section-note','Save API details here. Each endpoint has its own Save endpoint changes button. Exiting edit mode with unsaved fields will ask before discarding them.'));
       const fields = element('div','editor-grid');
       fields.append(
         labeledField('API title',spec.info?.title,'',false,'info-title'),
@@ -298,32 +334,33 @@ export function renderOfflineHtml(spec: unknown): string {
       setNotice('Downloaded the current OpenAPI JSON.',false);
     }
     function downloadMarkdown() {
-      const lines = ['# ' + (spec.info?.title || 'API reference'),''];
-      for (const [path,pathItem] of Object.entries(spec.paths || {})) {
-        for (const [method,operation] of Object.entries(pathItem)) {
-          if (!methods.includes(method)) continue;
-          lines.push('## ' + method.toUpperCase() + ' ' + path,'');
-          if (operation.summary) lines.push(operation.summary,'');
-          if (operation.description) lines.push(operation.description,'');
-          lines.push('Responses: ' + Object.keys(operation.responses || {}).join(', '),'');
-        }
-      }
-      downloadFile(safeFileName('.md'),lines.join('\\n'),'text/markdown;charset=utf-8');
-      setNotice('Downloaded the current Markdown route list.',false);
+      downloadFile(safeFileName('.md'),renderApiMarkdown(spec),'text/markdown;charset=utf-8');
+      setNotice('Downloaded the complete Markdown reference for this version.',false);
     }
     async function shareDocumentation() {
-      const file = new File([cloneDocumentHtml()],safeFileName('.html'),{type:'text/html'});
-      if (navigator.share && navigator.canShare && navigator.canShare({files:[file]})) {
-        try {
-          await navigator.share({title:spec.info?.title || 'API reference',text:'Offline API documentation',files:[file]});
-          setNotice('Shared the offline HTML reference.',false);
-        } catch (error) {
-          setNotice(error.name === 'AbortError' ? 'Sharing was cancelled.' : 'Could not share the file: ' + error.message,true);
-        }
+      const fallbackToDownload = () => {
+        downloadHtml();
+        setNotice('This browser cannot share files directly. The current offline HTML file was downloaded; attach it to a message or host it yourself to create a link.',false);
+      };
+      if (typeof File === 'undefined' || !navigator.share || !navigator.canShare) {
+        fallbackToDownload();
         return;
       }
-      downloadHtml();
-      setNotice('Direct file sharing is not available in this browser. Send the downloaded HTML file or host it with your own static site.',false);
+      try {
+        const file = new File([cloneDocumentHtml()],safeFileName('.html'),{type:'text/html'});
+        if (!navigator.canShare({files:[file]})) {
+          fallbackToDownload();
+          return;
+        }
+        await navigator.share({
+          title:spec.info?.title || 'API reference',
+          text:'Offline HTML API documentation. This shares a file, not a public link.',
+          files:[file]
+        });
+        setNotice('Shared the current offline HTML file. No public link was created.',false);
+      } catch (error) {
+        setNotice(error.name === 'AbortError' ? 'Sharing was cancelled.' : 'Could not share the file: ' + error.message,true);
+      }
     }
     function responseOverrides() {
       const operations = {};
@@ -338,14 +375,22 @@ export function renderOfflineHtml(spec: unknown): string {
           };
         }
       }
-      return {operations:{...operations}};
+      const info = {};
+      for (const key of ['title','version','description']) {
+        if (spec.info?.[key] !== originalSpec.info?.[key]) info[key] = spec.info?.[key] ?? '';
+      }
+      return {
+        ...(Object.keys(info).length ? {info} : {}),
+        operations:{...operations}
+      };
     }
     function downloadOverrides() {
       downloadFile('expressflow.overrides.json',JSON.stringify(responseOverrides(),null,2) + '\\n','application/json;charset=utf-8');
-      setNotice('Downloaded edited endpoint details as ExpressFlow overrides.',false);
+      setNotice('Exported supported edits for expressflow.overrides.json. Copy the file into your project to keep changes on regeneration.',false);
     }
     function editPanel(path,method,operation) {
       const editor = element('section','editor operation-editor');
+      editor.dataset.operationKey = method.toUpperCase() + ' ' + path;
       editor.hidden = !editMode;
       editor.append(element('h3','','Edit ' + method.toUpperCase() + ' ' + path));
       const fields = element('div','editor-grid');
@@ -417,6 +462,7 @@ export function renderOfflineHtml(spec: unknown): string {
           else removeExample(response,responseField.dataset.exampleKey);
         }
         operation['x-expressflow-edited'] = true;
+        dirtyEditors.delete(editor.dataset.operationKey);
         saveEdits();
         draw(document.getElementById('search').value);
       });
@@ -482,8 +528,12 @@ export function renderOfflineHtml(spec: unknown): string {
       }
       return '<replace with a confirmed ' + (schema?.type || 'value') + '>';
     }
-    function pathForExample(path) {
-      return path.replace(/\\{([^}]+)\\}/g, (_, name) => '<' + name + '>');
+    function pathForExample(path, operation) {
+      const route = path.replace(/\\{([^}]+)\\}/g, (_, name) => '<' + name + '>');
+      const query = (operation.parameters || [])
+        .filter((parameter) => parameter.in === 'query' && parameter.name)
+        .map((parameter) => encodeURIComponent(parameter.name) + '=\u003c' + parameter.name + '\u003e');
+      return route + (query.length ? '?' + query.join('&') : '');
     }
     function requestExample(operation) {
       const entry = exampleEntry(operation.requestBody?.content);
@@ -498,7 +548,9 @@ export function renderOfflineHtml(spec: unknown): string {
       const requestBody = operation.requestBody?.content || {};
       const mediaType = Object.keys(requestBody)[0];
       const body = requestExample(operation);
-      let command = 'curl -X ' + method.toUpperCase() + ' "\u003cAPI_BASE_URL\u003e' + pathForExample(path) + '"';
+      const configuredBase = spec.servers?.[0]?.url || '\u003cAPI_BASE_URL\u003e';
+      const examplePath = pathForExample(path,operation);
+      let command = 'curl -X ' + method.toUpperCase() + ' "' + configuredBase + examplePath + '"';
       let fetchOptions = '  method: "' + method.toUpperCase() + '"';
       let nodeOptions = '  method: "' + method.toUpperCase() + '"';
       if (body !== null) {
@@ -510,14 +562,14 @@ export function renderOfflineHtml(spec: unknown): string {
         nodeOptions = fetchOptions;
       }
       const noContent = Object.prototype.hasOwnProperty.call(operation.responses || {}, '204');
-      const fetchCode = 'const API_BASE_URL = "\u003cAPI_BASE_URL\u003e";\\n' +
-        'const response = await fetch(API_BASE_URL + "' + pathForExample(path) + '", {\\n' +
+      const fetchCode = 'const API_BASE_URL = ' + JSON.stringify(configuredBase) + ';\\n' +
+        'const response = await fetch(API_BASE_URL + "' + examplePath + '", {\\n' +
         fetchOptions + '\\n});\\n' +
         'const result = ' + (noContent
           ? 'response.status === 204 ? undefined : await response.json();'
           : 'await response.json();');
-      const nodeCode = 'const API_BASE_URL = "\u003cAPI_BASE_URL\u003e";\\n' +
-        'const response = await fetch(API_BASE_URL + "' + pathForExample(path) + '", {\\n' +
+      const nodeCode = 'const API_BASE_URL = ' + JSON.stringify(configuredBase) + ';\\n' +
+        'const response = await fetch(API_BASE_URL + "' + examplePath + '", {\\n' +
         nodeOptions + '\\n});\\n' +
         'console.log(response.status, await response.text());';
       const sampleBody = element('div','sample-body');
@@ -538,32 +590,36 @@ export function renderOfflineHtml(spec: unknown): string {
       const panel = element('details','sample');
       panel.append(element('summary','','Try request'));
       const content = element('div','sample-body');
-      content.append(element('p','try-note','Enter your API base URL and optional headers. The request runs only when you select Send request. The browser may require your API to allow CORS.'));
+      content.append(element('p','try-note','The API base URL is prefilled from your ExpressFlow config when available. Requests run from this browser, so the API must allow this documentation origin through CORS.'));
       const fields = element('div','try-fields');
-      fields.append(labeledField('API base URL','','For example, the origin where your API is running.',false,'base-url'));
+      fields.append(labeledField('API base URL',spec.servers?.[0]?.url || '','For example, http://localhost:3000/api.',false,'base-url'));
       for (const parameter of operation.parameters || []) {
         if (parameter.in === 'path' || parameter.in === 'query') {
-          fields.append(labeledField(
+          const parameterField = labeledField(
             (parameter.in === 'path' ? 'Path' : 'Query') + ' parameter: ' + parameter.name,
             '',
-            parameter.required ? 'Required' : 'Optional',
+            parameter.required ? 'Required value' : 'Optional value',
             false,
             'parameter-' + parameter.in + '-' + parameter.name
-          ));
+          );
+          if (parameter.required) parameterField.querySelector('input').required = true;
+          fields.append(parameterField);
         }
       }
       const requestEntry = exampleEntry(operation.requestBody?.content);
-      fields.append(labeledField(
-        'Optional request body (JSON)',
+      const bodyField = labeledField(
+        operation.requestBody?.required ? 'Request body (JSON)' : 'Optional request body (JSON)',
         requestEntry ? JSON.stringify(requestEntry.value,null,2) : '',
-        'Enter a real request body if this endpoint needs one.',
+        'Use valid JSON. Example values may be templates; replace them with real data.',
         true,
         'request-body'
-      ));
+      );
+      if (operation.requestBody?.required) bodyField.querySelector('textarea').required = true;
+      fields.append(bodyField);
       fields.append(labeledField(
         'Optional headers (JSON object)',
         '',
-        '{"Authorization":"Bearer <your-token>"}',
+        '{"Authorization":"Bearer your-token"}',
         true,
         'headers'
       ));
@@ -571,40 +627,80 @@ export function renderOfflineHtml(spec: unknown): string {
       const send = element('button','primary','Send request');
       send.type = 'button';
       const result = element('pre','try-result','No request sent.');
+      result.setAttribute('role','status');
+      result.setAttribute('aria-live','polite');
       send.addEventListener('click',async () => {
         send.disabled = true;
         result.textContent = 'Sending request…';
         try {
-          const base = fields.querySelector('[data-role="base-url"]').value.trim().replace(/\\/+$/,'');
-          if (!base) throw new Error('Enter your API base URL first.');
+          const baseText = fieldValue(fields,'base-url')?.value.trim() || '';
+          if (!baseText) throw new Error('Enter your API base URL first.');
+          let baseUrl;
+          try {
+            baseUrl = new URL(baseText);
+          } catch {
+            throw new Error('Enter a complete API base URL, such as http://localhost:3000/api.');
+          }
+          if (baseUrl.protocol !== 'http:' && baseUrl.protocol !== 'https:') {
+            throw new Error('The API base URL must use HTTP or HTTPS.');
+          }
+          if (baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash) {
+            throw new Error('Do not put credentials, a query string, or a fragment in the base URL. Add authentication in Optional headers.');
+          }
+          const base = baseUrl.origin + baseUrl.pathname.replace(/\\/+$/,'');
           let routePath = path.replace(/\\{([^}]+)\\}/g,(_,name) => {
-            const input = fields.querySelector('[data-role="parameter-path-' + name + '"]');
+            const input = fieldValue(fields,'parameter-path-' + name);
             if (!input || !input.value.trim()) throw new Error('Enter a value for path parameter ' + name + '.');
             return encodeURIComponent(input.value.trim());
           });
           const url = new URL(base + routePath);
           for (const parameter of operation.parameters || []) {
             if (parameter.in === 'query') {
-              const input = fields.querySelector('[data-role="parameter-query-' + parameter.name + '"]');
-              if (input?.value) url.searchParams.set(parameter.name,input.value);
+              const value = fieldValue(fields,'parameter-query-' + parameter.name)?.value.trim() || '';
+              if (parameter.required && !value) {
+                throw new Error('Enter a value for required query parameter ' + parameter.name + '.');
+              }
+              if (value) url.searchParams.set(parameter.name,value);
             }
           }
-          let headers = {};
-          const headerText = fields.querySelector('[data-role="headers"]').value.trim();
+          const headers = new Headers();
+          const headerText = fieldValue(fields,'headers')?.value.trim() || '';
           if (headerText) {
-            const parsedHeaders = JSON.parse(headerText);
+            let parsedHeaders;
+            try {
+              parsedHeaders = JSON.parse(headerText);
+            } catch (error) {
+              throw new Error('Optional headers must be valid JSON: ' + error.message);
+            }
             if (!parsedHeaders || typeof parsedHeaders !== 'object' || Array.isArray(parsedHeaders)) {
               throw new Error('Optional headers must be a JSON object.');
             }
-            headers = Object.fromEntries(Object.entries(parsedHeaders).map(([key,value]) => [key,String(value)]));
+            for (const [name,value] of Object.entries(parsedHeaders)) {
+              if (!['string','number','boolean'].includes(typeof value)) {
+                throw new Error('Header values must be strings, numbers, or booleans.');
+              }
+              try {
+                headers.set(name,String(value));
+              } catch (error) {
+                throw new Error('Invalid request header: ' + error.message);
+              }
+            }
           }
-          const bodyText = fields.querySelector('[data-role="request-body"]').value.trim();
+          const bodyText = fieldValue(fields,'request-body')?.value.trim() || '';
+          if (!bodyText && operation.requestBody?.required) {
+            throw new Error('Enter the required request body.');
+          }
           const init = {method:method.toUpperCase(),headers};
           if (bodyText) {
-            JSON.parse(bodyText);
-            if (!Object.keys(headers).some((key) => key.toLowerCase() === 'content-type')) {
-              headers['Content-Type'] = 'application/json';
+            if (['GET','HEAD'].includes(method.toUpperCase())) {
+              throw new Error(method.toUpperCase() + ' requests cannot include a request body.');
             }
+            try {
+              JSON.parse(bodyText);
+            } catch (error) {
+              throw new Error('Request body must be valid JSON: ' + error.message);
+            }
+            if (!headers.has('content-type')) headers.set('Content-Type','application/json');
             init.body = bodyText;
           }
           const response = await fetch(url.toString(),init);
@@ -613,8 +709,10 @@ export function renderOfflineHtml(spec: unknown): string {
             (response.headers.get('content-type') ? '\\nContent-Type: ' + response.headers.get('content-type') : '') +
             (responseText ? '\\n\\n' + responseText : '\\n\\nNo response body.');
         } catch (error) {
-          result.textContent = 'Request failed: ' + error.message +
-            '\\nCheck the URL, server availability, browser CORS settings, and request details.';
+          const message = error instanceof TypeError
+            ? 'The browser could not complete the request. Check the URL and server, and make sure its CORS policy allows this documentation origin.'
+            : error.message;
+          result.textContent = 'Request failed: ' + message;
         } finally {
           send.disabled = false;
         }
@@ -648,7 +746,12 @@ export function renderOfflineHtml(spec: unknown): string {
       const parameters = operation.parameters || [];
       if (parameters.length) {
         const section = element('section','');
-        section.append(element('h3','','Path parameters'));
+        const hasPath = parameters.some((parameter) => parameter.in === 'path');
+        const hasQuery = parameters.some((parameter) => parameter.in === 'query');
+        const parameterTitle = hasPath && hasQuery
+          ? 'Path and query parameters'
+          : hasQuery ? 'Query parameters' : 'Path parameters';
+        section.append(element('h3','',parameterTitle));
         const tableWrap = element('div','table-wrap');
         const table = document.createElement('table');
         const tableBody = document.createElement('tbody');
@@ -741,10 +844,22 @@ export function renderOfflineHtml(spec: unknown): string {
         root.append(operation);
       }
     }
-    document.getElementById('search').addEventListener('input', event => draw(event.target.value));
+    document.getElementById('search').addEventListener('input', event => {
+      if (editMode && dirtyEditors.size) {
+        event.target.value = lastSearch;
+        setNotice('Save or discard your unsaved editor fields before searching.',true);
+        return;
+      }
+      lastSearch = event.target.value;
+      draw(lastSearch);
+    });
     document.getElementById('edit-toggle').addEventListener('click',event => {
+      if (editMode && dirtyEditors.size) {
+        if (!window.confirm('Exit edit mode and discard unsaved fields? Changes you already saved will remain.')) return;
+        dirtyEditors.clear();
+      }
       editMode = !editMode;
-      event.target.textContent = editMode ? 'Finish editing' : 'Edit documentation';
+      event.target.textContent = editMode ? 'Exit edit mode' : 'Edit documentation';
       infoEditor.hidden = !editMode;
       document.getElementById('restore-generated').hidden = !editMode;
       if (editMode) renderInfoEditor();

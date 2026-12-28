@@ -9,7 +9,7 @@ import { extractLiteralRoutes } from "../src/express/routes.js";
 import { convertExpressPath, joinPaths } from "../src/express/paths.js";
 import { routesToOpenApi } from "../src/openapi.js";
 import { renderOfflineHtml } from "../src/renderer.js";
-import { initConfig } from "../src/config.js";
+import { initConfig, normalizeApiBaseUrl } from "../src/config.js";
 
 const temporaryDirs: string[] = [];
 
@@ -81,7 +81,8 @@ describe("Project configuration", () => {
     const configPath = path.join(dir, "expressflow.config.json");
     const overridesPath = path.join(dir, "expressflow.overrides.json");
     expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
-      project: { title: "", version: "1.0.0" },
+      project: { title: "", version: "1.0.0", description: "" },
+      api: { baseUrl: "" },
       output: { directory: "expressflow-docs", zip: true },
     });
     expect(JSON.parse(await readFile(overridesPath, "utf8"))).toEqual({
@@ -94,6 +95,14 @@ describe("Project configuration", () => {
     expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
       project: { title: "Keep me" },
     });
+  });
+
+  it("normalizes safe HTTP API base URLs and rejects embedded credentials", () => {
+    expect(normalizeApiBaseUrl(" https://api.example.test/v1/ "))
+      .toBe("https://api.example.test/v1");
+    expect(() => normalizeApiBaseUrl("ftp://api.example.test")).toThrow("HTTP or HTTPS");
+    expect(() => normalizeApiBaseUrl("https://user:pass@api.example.test")).toThrow("credentials");
+    expect(() => normalizeApiBaseUrl("https://api.example.test?token=secret")).toThrow("query string");
   });
 });
 
@@ -170,10 +179,24 @@ describe("Todo API request and response documentation", () => {
   it("renders readable sections instead of raw operation JSON", async () => {
     const fixture = path.resolve("tests/fixtures/todo-api/server.js");
     const parsed = await parseSource(fixture, "server.js");
-    const html = renderOfflineHtml(routesToOpenApi(extractLiteralRoutes(parsed), "todo-api API"));
+    const spec = routesToOpenApi(extractLiteralRoutes(parsed), "todo-api API");
+    spec.paths["/search"] = {
+      get: {
+        summary: "Search todos",
+        parameters: [{
+          name: "q",
+          in: "query",
+          required: true,
+          schema: { type: "string" },
+        }],
+        responses: {},
+      },
+    };
+    const html = renderOfflineHtml(spec);
 
     expect(html).toContain("Request body");
     expect(html).toContain("Path parameters");
+    expect(html).toContain("Query parameters");
     expect(html).toContain("Responses");
     expect(html).toContain("Response shape preview");
     expect(html).toContain("curl -X");
@@ -182,7 +205,10 @@ describe("Todo API request and response documentation", () => {
     expect(html).toContain("Edit documentation");
     expect(html).toContain("Download offline HTML");
     expect(html).toContain("Download OpenAPI JSON");
-    expect(html).toContain("Share documentation");
+    expect(html).toContain("Download full Markdown");
+    expect(html).toContain("Restore original generated version");
+    expect(html).toContain("Export edits for regeneration");
+    expect(html).toContain("Share offline HTML file");
     expect(html).toContain("Try request");
     expect(html).toContain("localStorage");
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];

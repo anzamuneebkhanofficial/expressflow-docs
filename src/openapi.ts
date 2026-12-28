@@ -3,7 +3,7 @@ import type { FoundRoute } from "./express/routes.js";
 
 export interface OpenApiDocument {
   openapi: "3.1.2";
-  info: { title: string; version: string };
+  info: { title: string; version: string; description?: string };
   servers?: Array<{ url: string }>;
   paths: Record<string, Record<string, unknown>>;
   tags?: Array<{ name: string }>;

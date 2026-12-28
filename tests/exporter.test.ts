@@ -2,7 +2,8 @@ import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { exportGenerated } from "../src/exporter.js";
+import { exportGenerated, renderRoutesMarkdown } from "../src/exporter.js";
+import { renderApiMarkdown } from "../src/markdown.js";
 
 const temporaryDirs: string[] = [];
 
@@ -56,5 +57,73 @@ describe("generated output safety", () => {
     await expect(readFile(path.join(directory, ".expressflow-backup", "index.html"), "utf8"))
       .resolves.toBe("hand-edited page");
     await expect(readFile(path.join(directory, "index.html"), "utf8")).resolves.toContain("<!doctype html>");
+  });
+});
+
+describe("Markdown reference export", () => {
+  it("includes server, parameters, request and response contracts, and examples", () => {
+    const markdown = renderApiMarkdown({
+      info: {
+        title: "Todo API",
+        version: "2.0.0",
+        description: "Manage tasks.",
+      },
+      servers: [{ url: "https://api.example.test/v1" }],
+      paths: {
+        "/todos/{id}": {
+          get: {
+            summary: "Find a todo",
+            parameters: [{
+              in: "query",
+              name: "includeDone",
+              required: false,
+              description: "Include completed tasks.",
+              schema: { type: "boolean" },
+            }],
+            responses: {
+              "200": {
+                description: "Todo returned.",
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      properties: { title: { type: "string" } },
+                    },
+                    examples: {
+                      found: { summary: "A matching todo", value: { title: "Write tests" } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          patch: {
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { type: "object" },
+                  examples: { update: { value: { title: "Review PR" } } },
+                },
+              },
+            },
+            responses: { "204": { description: "Todo updated." } },
+          },
+        },
+      },
+    });
+
+    expect(renderRoutesMarkdown({
+      info: { title: "Todo API", version: "2.0.0" },
+      paths: {},
+    })).toContain("# Todo API");
+    expect(markdown).toContain("# Todo API");
+    expect(markdown).toContain("https://api.example.test/v1");
+    expect(markdown).toContain("GET /todos/{id}");
+    expect(markdown).toContain("includeDone");
+    expect(markdown).toContain("Include completed tasks.");
+    expect(markdown).toContain("Request body:** required");
+    expect(markdown).toContain("Write tests");
+    expect(markdown).toContain("Todo updated.");
   });
 });

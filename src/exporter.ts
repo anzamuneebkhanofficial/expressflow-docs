@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import YAML from "yaml";
+import { renderApiMarkdown } from "./markdown.js";
 import { renderOfflineHtml } from "./renderer.js";
 
 export interface ExportOptions {
@@ -203,19 +204,5 @@ function operationKeys(spec: unknown): string[] {
 }
 
 export function renderRoutesMarkdown(spec: unknown): string {
-  const document = spec as {
-    info?: { title?: string };
-    paths?: Record<string, Record<string, unknown>>;
-  };
-  const lines = [`# ${document.info?.title ?? "API"}\n`];
-  for (const [routePath, pathItem] of Object.entries(document.paths ?? {})) {
-    lines.push(`## ${routePath}\n`);
-    for (const [method, operation] of Object.entries(pathItem)) {
-      if (!["get", "post", "put", "patch", "delete", "options", "head"].includes(method)) continue;
-      const typed = operation as { summary?: string; description?: string };
-      lines.push(`### ${method.toUpperCase()} ${typed.summary ?? routePath}\n`);
-      if (typed.description) lines.push(`${typed.description}\n`);
-    }
-  }
-  return lines.join("\n");
+  return renderApiMarkdown(spec);
 }

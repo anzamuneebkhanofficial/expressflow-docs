@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Added the five-command Quick Start and documented the package's output, browser
+  editing, exports, sharing, API server configuration, and CORS requirements.
+- Added `api.baseUrl` configuration for OpenAPI servers, Try request forms, and
+  generated request examples.
+- Made browser and CLI Markdown exports include API information, parameters,
+  request bodies, response details, and examples.
+- Added request validation and clearer failure messages to Try request, and
+  confirmation before discarding edits or restoring the generated version.
+
 ## 0.1.2
 
 - Replaced the mobile-oriented README screenshots with five desktop captures and
