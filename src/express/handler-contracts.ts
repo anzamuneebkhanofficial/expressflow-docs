@@ -1,6 +1,6 @@
 export interface RequestBodyClue {
   evidence: "clue" | "inferred";
-  contentType: "application/json" | "unknown";
+  contentType: "application/json" | "application/x-www-form-urlencoded" | "multipart/form-data" | "application/xml" | "unknown";
   fields: string[];
   required: boolean;
   schema: Record<string, unknown>;
@@ -39,6 +39,7 @@ export interface HandlerContractOptions {
   handlers?: HandlerContractSource[];
   programs?: unknown[];
   hasJsonParser?: boolean;
+  requestContextFields?: Map<string, Record<string, unknown>>;
   resolveFunction?: (
     source: HandlerContractSource,
     expression: unknown,
@@ -391,6 +392,7 @@ function inferSchema(
   globals: Map<string, unknown>,
   depth = 0,
   resolving = new Set<string>(),
+  contextFields?: Map<string, Record<string, unknown>>,
 ): Record<string, unknown> {
   if (depth > 8) return {};
   const current = node(value);
@@ -409,6 +411,15 @@ function inferSchema(
     return { type: "string" };
   }
 
+  if (current.type === "MemberExpression" && contextFields) {
+    const obj = node(current.object);
+    const prop = memberName(current);
+    if (obj?.type === "Identifier" && ["req", "request"].includes(String(obj.name)) && prop) {
+      const ctx = contextFields.get(prop);
+      if (ctx) return { ...ctx };
+    }
+  }
+
   if (current.type === "Identifier" && typeof current.name === "string") {
     const name = current.name;
     if (resolving.has(name)) return {};
@@ -416,14 +427,14 @@ function inferSchema(
     if (initializer === undefined) return {};
     const nextResolving = new Set(resolving);
     nextResolving.add(name);
-    return inferSchema(initializer, local, globals, depth + 1, nextResolving);
+    return inferSchema(initializer, local, globals, depth + 1, nextResolving, contextFields);
   }
 
   if (current.type === "ArrayExpression" && Array.isArray(current.elements)) {
     const firstItem = current.elements.find((item) => item !== null);
     return {
       type: "array",
-      items: firstItem === undefined ? {} : inferSchema(firstItem, local, globals, depth + 1, resolving),
+      items: firstItem === undefined ? {} : inferSchema(firstItem, local, globals, depth + 1, resolving, contextFields),
     };
   }
 
@@ -433,7 +444,7 @@ function inferSchema(
       for (const rawProperty of current.properties) {
         const property = node(rawProperty);
         if (property?.type === "SpreadElement") {
-          const spreadSchema = inferSchema(property.argument, local, globals, depth + 1, resolving);
+          const spreadSchema = inferSchema(property.argument, local, globals, depth + 1, resolving, contextFields);
           if (spreadSchema.type === "object" && spreadSchema.properties && typeof spreadSchema.properties === "object") {
             Object.assign(properties, spreadSchema.properties);
           }
@@ -442,7 +453,7 @@ function inferSchema(
         if (property?.type === "ObjectProperty" && property.computed !== true) {
           const name = staticPropertyName(property.key);
           if (name !== null) {
-            properties[name] = inferSchema(property.value, local, globals, depth + 1, resolving);
+            properties[name] = inferSchema(property.value, local, globals, depth + 1, resolving, contextFields);
           }
         }
       }
@@ -460,7 +471,7 @@ function inferSchema(
       const callee = node(current.callee);
       const source = node(callee?.object);
       if (source?.type === "Identifier") {
-        const sourceSchema = inferSchema(source, local, globals, depth + 1, resolving);
+        const sourceSchema = inferSchema(source, local, globals, depth + 1, resolving, contextFields);
         if (sourceSchema.type === "array" && node(sourceSchema.items)) {
           return sourceSchema.items as Record<string, unknown>;
         }
@@ -468,6 +479,8 @@ function inferSchema(
     }
     if (method === "Number" || method === "parseInt") return { type: "integer" };
     if (method === "parseFloat") return { type: "number" };
+    if (method === "toISOString") return { type: "string", format: "date-time" };
+    if (method === "randomUUID") return { type: "string", format: "uuid" };
   }
 
   return {};
@@ -502,15 +515,22 @@ function inferLiteralExample(
   }
   if (current.type === "ObjectExpression") {
     const example: Record<string, unknown> = {};
+    let hasLiteral = false;
     for (const entry of propertyEntries(current)) {
-      example[entry.name] = /password|secret|token|api.?key|authorization|cookie/i.test(entry.name)
-        ? "<redacted>"
-        : inferLiteralExample(entry.value, depth + 1, local, globals, resolving);
-      if (example[entry.name] === undefined) return undefined;
+      if (/password|secret|token|api.?key|authorization|cookie/i.test(entry.name)) {
+        example[entry.name] = "<redacted>";
+        hasLiteral = true;
+        continue;
+      }
+      const val = inferLiteralExample(entry.value, depth + 1, local, globals, resolving);
+      if (val !== undefined) {
+        example[entry.name] = val;
+        hasLiteral = true;
+      }
     }
     if (Array.isArray(current.properties) &&
       current.properties.some((property) => node(property)?.type === "SpreadElement")) return undefined;
-    return example;
+    return hasLiteral ? example : undefined;
   }
   return undefined;
 }
@@ -572,6 +592,7 @@ function extractResponses(
   body: unknown,
   local: Map<string, unknown>,
   globals: Map<string, unknown>,
+  contextFields?: Map<string, Record<string, unknown>>,
 ): ResponseContract[] {
   const responses: ResponseContract[] = [];
   function visit(value: unknown): void {
@@ -593,7 +614,7 @@ function extractResponses(
       } else if (method === "json" || method === "send") {
         const status = responseStatus(current, local, globals);
         const schema = args.length > 0 && status !== "204"
-          ? inferSchema(args[0], local, globals)
+          ? inferSchema(args[0], local, globals, 0, new Set(), contextFields)
           : undefined;
         const example = args.length > 0
           ? inferLiteralExample(args[0], 0, local, globals)
@@ -912,6 +933,58 @@ function validatorSchema(source: HandlerContractSource, programs: unknown[]): Re
   };
 }
 
+function detectRequestContentType(
+  handlerArguments: unknown[],
+  programs: unknown[],
+  hasJsonParser: boolean,
+): RequestBodyClue["contentType"] {
+  let foundMulter = false;
+  let foundXml = false;
+  let foundUrlEncoded = false;
+
+  function scanHandler(value: unknown): void {
+    const current = node(value);
+    if (!current) return;
+    if (current.type === "CallExpression") {
+      const callee = node(current.callee);
+      const method = memberName(current.callee);
+      const receiver = node(callee?.object);
+      const receiverName = receiver?.type === "Identifier" ? String(receiver.name) : "";
+      if (
+        method &&
+        ["single", "array", "fields", "any", "none"].includes(method) &&
+        /upload|multer/i.test(receiverName)
+      ) {
+        foundMulter = true;
+      }
+      if (method === "urlencoded" && receiverName === "express") {
+        foundUrlEncoded = true;
+      }
+    }
+    if (current.type === "StringLiteral" && typeof current.value === "string") {
+      if (/application\/xml|text\/xml/i.test(current.value)) foundXml = true;
+      if (/multipart\/form-data/i.test(current.value)) foundMulter = true;
+      if (/application\/x-www-form-urlencoded/i.test(current.value)) foundUrlEncoded = true;
+    }
+    for (const child of children(current)) {
+      if (Array.isArray(child)) child.forEach(scanHandler);
+      else scanHandler(child);
+    }
+  }
+
+  for (const arg of handlerArguments) scanHandler(arg);
+  if (foundMulter) return "multipart/form-data";
+  if (foundXml) return "application/xml";
+  if (foundUrlEncoded) return "application/x-www-form-urlencoded";
+  if (hasJsonParser) return "application/json";
+
+  for (const prog of programs) scanHandler(prog);
+  if (foundMulter) return "multipart/form-data";
+  if (foundXml) return "application/xml";
+  if (foundUrlEncoded) return "application/x-www-form-urlencoded";
+  return "unknown";
+}
+
 function usesJsonParser(programs: unknown[]): boolean {
   let found = false;
   function visit(value: unknown): void {
@@ -1007,7 +1080,7 @@ export function analyzeHandlerContracts(
     collectsRequestFields(current.body, requestFields, directBody);
     collectNumericPathParams(current.body, numericPathParams);
     collectQueryParams(current.body, queryParamMap);
-    for (const response of extractResponses(current.body, local, globals)) {
+    for (const response of extractResponses(current.body, local, globals, options.requestContextFields)) {
       const key = `${response.status}:${JSON.stringify(response.schema ?? null)}`;
       if (!responseMap.has(key)) responseMap.set(key, response);
     }
@@ -1109,12 +1182,19 @@ export function analyzeHandlerContracts(
     Array.isArray(contract.schema.required) ? contract.schema.required as string[] : [],
   ))].sort();
   const jsonParserActive = options.hasJsonParser ?? usesJsonParser(options.programs ?? [program]);
+  const detectedContentType = detectRequestContentType(
+    handlerArguments,
+    options.programs ?? [program],
+    jsonParserActive,
+  );
   const requestBody = inferredBodies.length > 0
     ? {
         evidence: "inferred" as const,
-        contentType: jsonParserActive || inferredBodies.some((contract) => contract.contentType === "application/json")
-          ? "application/json" as const
-          : "unknown" as const,
+        contentType: detectedContentType !== "unknown"
+          ? detectedContentType
+          : inferredBodies.some((contract) => contract.contentType === "application/json")
+            ? "application/json" as const
+            : "unknown" as const,
         fields,
         required: true,
         schema: {
@@ -1127,9 +1207,7 @@ export function analyzeHandlerContracts(
     : fields.length > 0 || directBody.found
       ? {
           evidence: "clue" as const,
-          contentType: jsonParserActive
-            ? "application/json" as const
-            : "unknown" as const,
+          contentType: detectedContentType,
           fields,
           required: false,
           schema: {

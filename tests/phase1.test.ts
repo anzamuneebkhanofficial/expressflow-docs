@@ -229,8 +229,11 @@ describe("Todo API request and response documentation", () => {
     expect(html).toContain("Responses");
     expect(html).toContain("Response shape preview");
     expect(html).toContain("curl -X");
-    expect(html).toContain("JavaScript fetch");
-    expect(html).toContain("Node.js");
+    expect(html).toContain("JavaScript Fetch");
+    expect(html).toContain("Axios");
+    expect(html).toContain("Node.js (fetch)");
+    expect(html).toContain("Python Requests");
+    expect(html).toContain("Models / Schemas");
     expect(html).toContain("Edit documentation");
     expect(html).toContain("Download offline HTML");
     expect(html).toContain("Download OpenAPI JSON");

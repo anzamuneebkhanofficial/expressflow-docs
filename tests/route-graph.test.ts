@@ -156,7 +156,13 @@ describe("static Express route graph", () => {
         },
       },
     });
-    expect(getById?.responses?.[0]?.example).toBeUndefined();
+    expect(getById?.responses?.[0]?.example).toEqual({
+      success: true,
+      data: {
+        name: "Literal record",
+        enabled: true,
+      },
+    });
     expect(remove?.responses?.[0]).toMatchObject({ status: "204" });
     expect(remove?.responses?.[0]).not.toHaveProperty("schema");
   });

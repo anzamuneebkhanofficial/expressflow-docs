@@ -31,6 +31,7 @@ interface ScanResult {
   filesScanned: number;
   routes: FoundRoute[];
   routeDiagnostics: RouteDiagnostic[];
+  errorSchema?: Record<string, unknown>;
   parseErrors: Array<{ file: string; line: number; column: number; message: string }>;
   contracts: ContractHints;
 }
@@ -95,6 +96,7 @@ async function scan(projectArg?: string): Promise<ScanResult> {
     filesScanned: files.length,
     routes,
     routeDiagnostics: discovered.diagnostics,
+    errorSchema: discovered.errorSchema,
     parseErrors,
     contracts,
   };
@@ -137,21 +139,38 @@ function mergeOverrides(
   overrides: ExpressFlowOverrides | null,
 ): ReturnType<typeof routesToOpenApi> {
   if (!overrides) return spec;
+  const extended = overrides as ExpressFlowOverrides & {
+    servers?: Array<{ url: string }>;
+    components?: { schemas?: Record<string, unknown>; securitySchemes?: Record<string, unknown> };
+  };
   if (overrides.info) {
     spec.info = { ...spec.info, ...overrides.info };
   }
-  if (overrides.components?.schemas) {
+  if (Array.isArray(extended.servers)) {
+    spec.servers = extended.servers;
+  }
+  if (extended.components?.schemas) {
     spec.components ??= {};
-    spec.components.schemas = overrides.components.schemas;
+    spec.components.schemas = {
+      ...((spec.components.schemas as Record<string, unknown> | undefined) ?? {}),
+      ...extended.components.schemas,
+    };
+  }
+  if (extended.components?.securitySchemes) {
+    spec.components ??= {};
+    spec.components.securitySchemes = {
+      ...((spec.components.securitySchemes as Record<string, unknown> | undefined) ?? {}),
+      ...extended.components.securitySchemes,
+    };
   }
   for (const [key, operationOverride] of Object.entries(overrides.operations ?? {})) {
     const separator = key.indexOf(" ");
     if (separator < 1) continue;
     const method = key.slice(0, separator).toLowerCase();
     const routePath = key.slice(separator + 1);
-    if (!spec.paths[routePath]?.[method]) continue;
+    spec.paths[routePath] ??= {};
     spec.paths[routePath]![method] = {
-      ...spec.paths[routePath]![method],
+      ...(spec.paths[routePath]![method] ?? {}),
       ...operationOverride,
     };
   }
@@ -476,6 +495,7 @@ async function main(): Promise<number> {
     config?.project?.version || result.projectVersion || "1.0.0",
     expressMajorVersion(result.expressVersion),
     result.routeDiagnostics,
+    result.errorSchema,
   );
   (spec.info as Record<string, unknown>)["x-expressflow-generator"] = `expressflow-docs@${await getPackageVersion()}`;
   for (const diagnostic of result.routeDiagnostics.slice(priorDiagnosticCount)) {

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3 - 2026-12-29
+
+- Added middleware `req.*` field typing (for example, `req.id = randomUUID()` → `string` with `format: "uuid"`) and global 4-argument Express error-handler extraction (`components.schemas.ErrorResponse` attached to `4xx`/`5xx` responses).
+- Preserved partial literal response examples when sibling properties are dynamic, and fixed `success` sample values (`true` on `2xx`, `false` on `4xx`/`5xx`).
+- Added request content-type detection for `express.urlencoded()` (`application/x-www-form-urlencoded`), `multer` (`multipart/form-data`), and `application/xml`.
+- Upgraded Editable Mode with global Base URL, `+ Add endpoint`, `Delete endpoint`, tag/parameters/content-type/schema editing, `+ Add status code`, visible `Saved in this browser` / `Unsaved changes` badge, and full `servers`/`components` override export & merge.
+- Added Swagger-inspired Content-Type selector dropdown, `Schema` / `Example` toggle, lock badge (`🔒 Auth`) on protected endpoints, and collapsible `Models / Schemas` panel.
+- Upgraded code examples to 5 languages (`cURL`, `JavaScript Fetch`, `Axios`, `Node.js (fetch)`, `Python Requests`) with `Copy` buttons, live `Will call:` URL preview in `Try request`, top auto-generation notice, `<thead>` on Parameters table, and 10-step plain-English **How to use this documentation** guide.
+
 ## 0.2.2 - 2026-12-29
 
 - Removed unused `tinyglobby` dependency (`0` audit vulnerabilities).

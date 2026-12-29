@@ -69,6 +69,7 @@ export interface RouteDiagnostic {
 export interface ProjectRouteDiscovery {
   routes: FoundRoute[];
   diagnostics: RouteDiagnostic[];
+  errorSchema?: Record<string, unknown>;
 }
 
 const SOURCE_EXTENSIONS = [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"];
@@ -809,19 +810,60 @@ function extractGraph(
     modules.set(moduleId(source.file), makeModule(source.file, source.parsed));
   }
   const moduleByProgram = new Map<unknown, ModuleModel>();
+  const requestContextFields = new Map<string, Record<string, unknown>>();
   let projectHasJsonParser = false;
+  let globalErrorSchema: Record<string, unknown> | undefined;
   for (const model of modules.values()) {
     if (model.parsed.ast?.program) {
       moduleByProgram.set(model.parsed.ast.program, model);
-      if (!projectHasJsonParser) {
-        visitAst(model.parsed.ast.program, (node) => {
-          if (node.type === "CallExpression" && memberName(node.callee) === "json") {
-            const callee = astNode(node.callee);
-            if (identifier(callee?.object) === "express") projectHasJsonParser = true;
+      visitAst(model.parsed.ast.program, (node) => {
+        if (!projectHasJsonParser && node.type === "CallExpression" && memberName(node.callee) === "json") {
+          const callee = astNode(node.callee);
+          if (identifier(callee?.object) === "express") projectHasJsonParser = true;
+        }
+        if (node.type === "AssignmentExpression") {
+          const left = astNode(node.left);
+          if (left?.type === "MemberExpression" && ["req", "request"].includes(identifier(left.object) ?? "")) {
+            const prop = memberName(left);
+            const right = astNode(node.right);
+            if (prop && right) {
+              if (right.type === "CallExpression") {
+                const fnName = memberName(right.callee) ?? identifier(right.callee);
+                if (fnName === "randomUUID") requestContextFields.set(prop, { type: "string", format: "uuid" });
+                else if (fnName === "toISOString") requestContextFields.set(prop, { type: "string", format: "date-time" });
+                else if (fnName === "Number" || fnName === "parseInt") requestContextFields.set(prop, { type: "integer" });
+              } else if (right.type === "StringLiteral" || right.type === "TemplateLiteral") {
+                requestContextFields.set(prop, { type: "string" });
+              } else if (right.type === "BooleanLiteral") {
+                requestContextFields.set(prop, { type: "boolean" });
+              } else if (right.type === "NumericLiteral") {
+                requestContextFields.set(prop, { type: "number" });
+              }
+            }
           }
-        });
-      }
+        }
+      });
     }
+  }
+  for (const model of modules.values()) {
+    if (!model.parsed.ast?.program || globalErrorSchema) continue;
+    visitAst(model.parsed.ast.program, (node) => {
+      if (globalErrorSchema) return;
+      if (
+        (node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression") &&
+        Array.isArray(node.params) &&
+        node.params.length === 4
+      ) {
+        const resParam = identifier(node.params[2]);
+        if (resParam !== "res" && resParam !== "response") return;
+        const analyzed = analyzeHandlerContracts([node], model.parsed.ast!.program, {
+          hasJsonParser: projectHasJsonParser,
+          requestContextFields,
+        });
+        const errResp = analyzed.responses.find((r) => r.schema && typeof r.schema === "object");
+        if (errResp?.schema) globalErrorSchema = errResp.schema;
+      }
+    });
   }
 
   const roots: string[] = [];
@@ -919,6 +961,7 @@ function extractGraph(
       const contractOptions: HandlerContractOptions = {
         handlers: routeHandlerSources(model, handlers, modules),
         hasJsonParser: projectHasJsonParser,
+        requestContextFields,
         resolveFunction: (source, expression) => {
           const owner = moduleByProgram.get(source.program);
           if (!owner) return null;
@@ -1097,6 +1140,7 @@ function extractGraph(
     diagnostics: [...uniqueDiagnostics.values()].sort((a, b) =>
       a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column ||
       a.code.localeCompare(b.code)),
+    ...(globalErrorSchema ? { errorSchema: globalErrorSchema } : {}),
   };
 }
 

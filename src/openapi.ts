@@ -17,6 +17,7 @@ export function routesToOpenApi(
   version = "1.0.0",
   expressMajor: 4 | 5 | "unknown" = "unknown",
   diagnostics?: RouteDiagnostic[],
+  errorSchema?: Record<string, unknown>,
 ): OpenApiDocument {
   const document: OpenApiDocument = {
     openapi: "3.1.2",
@@ -80,7 +81,7 @@ export function routesToOpenApi(
                 : "Fields seen in request.body. Check types and required status.",
               required: route.requestBody.required,
               content: {
-                [route.requestBody.contentType === "application/json" ? "application/json" : "*/*"]: {
+                [route.requestBody.contentType !== "unknown" ? route.requestBody.contentType : "*/*"]: {
                   schema: {
                     ...route.requestBody.schema,
                     "x-expressflow-evidence": route.requestBody.evidence,
@@ -92,35 +93,39 @@ export function routesToOpenApi(
             }
           : undefined;
         const responses: Record<string, unknown> = Object.fromEntries(
-          (route.responses ?? []).map((response) => [
-            response.status,
-            {
-              description: response.description,
-              ...(response.schema && response.status !== "204"
-                ? {
-                    content: {
-                      [response.contentType ?? "application/json"]: {
-                        schema: {
-                          ...response.schema,
-                          "x-expressflow-evidence": response.evidence,
-                        },
-                        ...(response.example !== undefined
-                          ? {
-                              examples: {
-                                handler: {
-                                  summary: "Literal response from the handler",
-                                  value: response.example,
+          (route.responses ?? []).map((response) => {
+            const isErrorStatus = Number(response.status) >= 400;
+            const resolvedSchema = response.schema ?? (isErrorStatus ? errorSchema : undefined);
+            return [
+              response.status,
+              {
+                description: response.description,
+                ...(resolvedSchema && response.status !== "204"
+                  ? {
+                      content: {
+                        [response.contentType ?? "application/json"]: {
+                          schema: {
+                            ...resolvedSchema,
+                            "x-expressflow-evidence": response.evidence,
+                          },
+                          ...(response.example !== undefined
+                            ? {
+                                examples: {
+                                  handler: {
+                                    summary: "Literal response from the handler",
+                                    value: response.example,
+                                  },
                                 },
-                              },
-                            }
-                          : {}),
+                              }
+                            : {}),
+                        },
                       },
-                    },
-                  }
-                : {}),
-              "x-expressflow-evidence": response.evidence,
-            },
-          ]),
+                    }
+                  : {}),
+                "x-expressflow-evidence": response.evidence,
+              },
+            ];
+          }),
         );
         if (Object.keys(responses).length === 0) {
           responses.default = {
@@ -177,6 +182,15 @@ export function routesToOpenApi(
         type: "http",
         scheme: "bearer",
         bearerFormat: "JWT",
+        "x-expressflow-evidence": "inferred",
+      },
+    };
+  }
+  if (errorSchema) {
+    document.components.schemas = {
+      ...((document.components.schemas as Record<string, unknown> | undefined) ?? {}),
+      ErrorResponse: {
+        ...errorSchema,
         "x-expressflow-evidence": "inferred",
       },
     };
@@ -246,6 +260,12 @@ function createSummary(method: string, openApiPath: string): string {
 }
 
 function createDescription(method: string, openApiPath: string): string {
+  const normalized = openApiPath.toLowerCase();
+  if (method.toLowerCase() === "get") {
+    if (/^\/api\/v\d+$/.test(normalized)) return "Returns basic API information and available resource links.";
+    if (normalized.endsWith("/health/live")) return "Checks whether the API process is running.";
+    if (normalized.endsWith("/health/ready")) return "Checks whether the API is ready to accept requests.";
+  }
   const resource = resourceFromPath(openApiPath);
   switch (method.toLowerCase()) {
     case "get":
