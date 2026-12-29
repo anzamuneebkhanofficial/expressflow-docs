@@ -15,6 +15,12 @@ export interface FoundRoute {
   requestBody?: RequestBodyClue;
   responses?: ResponseContract[];
   numericPathParams?: string[];
+  queryParams?: Array<{
+    name: string;
+    required: false;
+    description: string;
+    schema: Record<string, unknown>;
+  }>;
 }
 
 function getString(node: unknown): string | null {
@@ -22,6 +28,18 @@ function getString(node: unknown): string | null {
   const value = node as { type?: string; value?: unknown };
   if (value.type === "StringLiteral" && typeof value.value === "string") return value.value;
   return null;
+}
+
+function getStrings(node: unknown): string[] {
+  const direct = getString(node);
+  if (direct !== null) return [direct];
+  if (!node || typeof node !== "object") return [];
+  const value = node as { type?: string; elements?: unknown[] };
+  if (value.type !== "ArrayExpression" || !Array.isArray(value.elements)) return [];
+  const paths = value.elements.map(getString);
+  return paths.every((item): item is string => item !== null)
+    ? [...new Set(paths)]
+    : [];
 }
 
 function findRouteCall(node: unknown): { arguments?: unknown[]; loc?: { start: { line: number; column: number } } } | null {
@@ -76,6 +94,16 @@ export function extractLiteralRoutes(parsed: ParsedSource): FoundRoute[] {
             ? property.value.toLowerCase()
             : undefined;
         const calleeObject = (call.callee as { object?: unknown }).object;
+        const receiverName = calleeObject && typeof calleeObject === "object"
+          ? (calleeObject as { name?: unknown }).name
+          : undefined;
+        if (["req", "request", "res", "response"].includes(String(receiverName))) {
+          for (const [key, child] of Object.entries(value)) {
+            if (key === "loc" || key === "start" || key === "end") continue;
+            visit(child);
+          }
+          return;
+        }
         if (
           calleeObject &&
           typeof calleeObject === "object" &&
@@ -83,32 +111,36 @@ export function extractLiteralRoutes(parsed: ParsedSource): FoundRoute[] {
         ) {
           const routeCall = findRouteCall(calleeObject);
           if (routeCall && method && methods.has(method) && routeCall.arguments?.[0]) {
-            const routePath = getString(routeCall.arguments[0]);
-            if (routePath) {
+            const routePaths = getStrings(routeCall.arguments[0]);
+            if (routePaths.length > 0) {
               const contracts = analyzeHandlerContracts(call.arguments ?? [], program);
-              routes.push({
-                method: method === "all" ? "ALL" : method.toUpperCase(),
-                path: routePath,
-                file: parsed.file,
-                line: routeCall.loc?.start.line ?? call.loc?.start.line ?? 1,
-                column: (routeCall.loc?.start.column ?? call.loc?.start.column ?? 0) + 1,
-                ...contracts,
-              });
+              for (const routePath of routePaths) {
+                routes.push({
+                  method: method === "all" ? "ALL" : method.toUpperCase(),
+                  path: routePath,
+                  file: parsed.file,
+                  line: routeCall.loc?.start.line ?? call.loc?.start.line ?? 1,
+                  column: (routeCall.loc?.start.column ?? call.loc?.start.column ?? 0) + 1,
+                  ...contracts,
+                });
+              }
             }
           }
         }
         if (method && methods.has(method) && call.arguments?.[0]) {
-          const routePath = getString(call.arguments[0]);
-          if (routePath) {
+          const routePaths = getStrings(call.arguments[0]);
+          if (routePaths.length > 0) {
             const contracts = analyzeHandlerContracts(call.arguments.slice(1), program);
-            routes.push({
-              method: method === "all" ? "ALL" : method.toUpperCase(),
-              path: routePath,
-              file: parsed.file,
-              line: call.loc?.start.line ?? 1,
-              column: (call.loc?.start.column ?? 0) + 1,
-              ...contracts,
-            });
+            for (const routePath of routePaths) {
+              routes.push({
+                method: method === "all" ? "ALL" : method.toUpperCase(),
+                path: routePath,
+                file: parsed.file,
+                line: call.loc?.start.line ?? 1,
+                column: (call.loc?.start.column ?? 0) + 1,
+                ...contracts,
+              });
+            }
           }
         }
       }

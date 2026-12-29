@@ -102,6 +102,12 @@ export function renderOfflineHtml(spec: unknown): string {
     .try-fields { display:grid; gap:10px }
     .try-note { font-size:.85rem; color:var(--muted) }
     .empty { padding:28px 4px; color:var(--muted) }
+    .tag-group { margin-bottom:22px }
+    .tag-heading { font-size:.92rem; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:18px 0 8px }
+    .tag-filters { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px }
+    .tag-chip.active { background:var(--accent); color:#fff; border-color:var(--accent) }
+    .auth-bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px }
+    .auth-bar input { flex:1 1 240px; max-width:420px; padding:.45rem .7rem; border:1px solid var(--line); border-radius:4px; background:var(--surface); color:var(--ink); font-size:.88rem }
     :focus-visible { outline:3px solid var(--accent); outline-offset:3px }
     @media(max-width:600px) {
       header,main { padding:18px }
@@ -141,6 +147,11 @@ export function renderOfflineHtml(spec: unknown): string {
         <li><strong>Share:</strong> sends or downloads an offline HTML file. It does not create a public link or host your docs.</li>
       </ul>
     </details>
+    <div class="auth-bar">
+      <label for="global-auth" class="section-note">Authorize header (optional, memory only):</label>
+      <input id="global-auth" type="text" placeholder="Bearer your-token" aria-label="Global Authorization header">
+    </div>
+    <div id="tag-filters" class="tag-filters" aria-label="Filter by tag"></div>
     <p id="notice" class="notice" role="status" aria-live="polite"></p>
     <section id="info-editor" class="editor" hidden aria-label="Edit API details"></section>
   </header>
@@ -155,9 +166,10 @@ export function renderOfflineHtml(spec: unknown): string {
     const count = document.getElementById('count');
     const notice = document.getElementById('notice');
     const infoEditor = document.getElementById('info-editor');
-    const storageKey = 'expressflow-docs:' + (originalSpec.info?.title || 'api');
+    const storageKey = 'expressflow-docs:' + (originalSpec.info?.title || 'api') + ':' + (originalSpec.info?.version || '0');
     let editMode = false;
     let lastSearch = '';
+    let activeTag = '';
     const dirtyEditors = new Set();
 
     try {
@@ -475,11 +487,13 @@ export function renderOfflineHtml(spec: unknown): string {
       return Object.entries(schema?.properties || {}).map(([name, value]) => ({
         name,
         type: value?.type || 'Type not proven',
+        required: Array.isArray(schema?.required) && schema.required.includes(name),
         description: value?.description || 'No description supplied',
         example: value?.example
       }));
     }
     function schemaExample(schema) {
+      if (schema?.enum?.length) return '<one of: ' + schema.enum.join(' | ') + '>';
       if (schema?.type === 'array') return [schemaExample(schema.items)];
       if (schema?.type === 'object') {
         return Object.fromEntries(Object.entries(schema.properties || {}).map(([name,value]) => [
@@ -490,6 +504,7 @@ export function renderOfflineHtml(spec: unknown): string {
       if (schema?.type === 'integer') return '<integer>';
       if (schema?.type === 'number') return '<number>';
       if (schema?.type === 'boolean') return '<boolean>';
+      if (schema?.format === 'date-time') return '<replace with a confirmed date-time>';
       if (schema?.type === 'string') return '<string>';
       return '<value>';
     }
@@ -503,7 +518,7 @@ export function renderOfflineHtml(spec: unknown): string {
       const table = document.createElement('table');
       const head = document.createElement('thead');
       const headRow = document.createElement('tr');
-      for (const label of ['Field','Type','Description','Example']) headRow.append(element('th','',label));
+      for (const label of ['Field','Type','Required','Description','Example']) headRow.append(element('th','',label));
       head.append(headRow);
       const body = document.createElement('tbody');
       for (const field of fields) {
@@ -511,6 +526,7 @@ export function renderOfflineHtml(spec: unknown): string {
         row.append(
           element('td','',field.name),
           element('td','',field.type),
+          element('td','',field.required ? 'Yes' : 'No'),
           element('td','',field.description),
           element('td','',field.example === undefined ? '—' : JSON.stringify(field.example))
         );
@@ -526,6 +542,8 @@ export function renderOfflineHtml(spec: unknown): string {
           templateFromSchema(value)
         ]));
       }
+      if (schema?.enum?.length) return '<one of: ' + schema.enum.join(' | ') + '>';
+      if (schema?.format === 'date-time') return '<replace with a confirmed date-time>';
       return '<replace with a confirmed ' + (schema?.type || 'value') + '>';
     }
     function pathForExample(path, operation) {
@@ -548,7 +566,8 @@ export function renderOfflineHtml(spec: unknown): string {
       const requestBody = operation.requestBody?.content || {};
       const mediaType = Object.keys(requestBody)[0];
       const body = requestExample(operation);
-      const configuredBase = spec.servers?.[0]?.url || '\u003cAPI_BASE_URL\u003e';
+      const hasConfiguredBase = Boolean(spec.servers?.[0]?.url);
+      const configuredBase = spec.servers?.[0]?.url || '<set API base URL>';
       const examplePath = pathForExample(path,operation);
       let command = 'curl -X ' + method.toUpperCase() + ' "' + configuredBase + examplePath + '"';
       let fetchOptions = '  method: "' + method.toUpperCase() + '"';
@@ -582,6 +601,9 @@ export function renderOfflineHtml(spec: unknown): string {
       const nodeSection = element('section','');
       nodeSection.append(element('h3','','Node.js'));
       const nodePre = element('pre',''); nodePre.textContent = nodeCode; nodeSection.append(nodePre);
+      if (!hasConfiguredBase) {
+        sampleBody.append(element('p','try-note','Set api.baseUrl in expressflow.config.json before running these examples.'));
+      }
       sampleBody.append(curlSection,fetchSection,nodeSection);
       sample.append(sampleBody);
       return sample;
@@ -590,7 +612,10 @@ export function renderOfflineHtml(spec: unknown): string {
       const panel = element('details','sample');
       panel.append(element('summary','','Try request'));
       const content = element('div','sample-body');
-      content.append(element('p','try-note','The API base URL is prefilled from your ExpressFlow config when available. Requests run from this browser, so the API must allow this documentation origin through CORS.'));
+      const configuredBase = Boolean(spec.servers?.[0]?.url);
+      content.append(element('p','try-note',configuredBase
+        ? 'The API base URL is prefilled from your ExpressFlow config. Requests run from this browser, so the API must allow this documentation origin through CORS.'
+        : 'No API base URL is configured. Enter an absolute HTTP or HTTPS API URL before sending; requests run from this browser and may require CORS access.'));
       const fields = element('div','try-fields');
       fields.append(labeledField('API base URL',spec.servers?.[0]?.url || '','For example, http://localhost:3000/api.',false,'base-url'));
       for (const parameter of operation.parameters || []) {
@@ -606,11 +631,10 @@ export function renderOfflineHtml(spec: unknown): string {
           fields.append(parameterField);
         }
       }
-      const requestEntry = exampleEntry(operation.requestBody?.content);
       const bodyField = labeledField(
         operation.requestBody?.required ? 'Request body (JSON)' : 'Optional request body (JSON)',
-        requestEntry ? JSON.stringify(requestEntry.value,null,2) : '',
-        'Use valid JSON. Example values may be templates; replace them with real data.',
+        JSON.stringify(requestExample(operation) ?? '', null, 2).replace(/^""$/, ''),
+        'Use valid JSON. Schema-based values are templates, not real project data.',
         true,
         'request-body'
       );
@@ -664,6 +688,8 @@ export function renderOfflineHtml(spec: unknown): string {
             }
           }
           const headers = new Headers();
+          const globalAuth = document.getElementById('global-auth')?.value.trim() || '';
+          if (globalAuth) headers.set('Authorization', globalAuth);
           const headerText = fieldValue(fields,'headers')?.value.trim() || '';
           if (headerText) {
             let parsedHeaders;
@@ -731,9 +757,11 @@ export function renderOfflineHtml(spec: unknown): string {
       const responses = operation.responses || {};
       const hasUnknown = Object.prototype.hasOwnProperty.call(responses,'default');
       const hasClue = operation.requestBody?.['x-expressflow-evidence'] === 'clue';
+      const hasInferred = operation.requestBody?.['x-expressflow-evidence'] === 'inferred' ||
+        Object.values(responses).some((response) => response?.['x-expressflow-evidence'] === 'inferred');
       const needsReview = hasClue || operation['x-expressflow-review'] === true ||
         Object.values(responses).some((response) => response?.['x-expressflow-evidence'] !== 'explicit');
-      summary.append(element('span','state',hasUnknown ? 'Not documented' : needsReview ? 'Needs review' : 'Documented'));
+      summary.append(element('span','state',hasUnknown ? 'Response unresolved' : hasInferred ? 'Inferred — review' : needsReview ? 'Needs review' : 'Documented'));
       if (operation.summary) summary.append(element('span','summary-line',operation.summary));
       details.append(summary);
 
@@ -760,7 +788,8 @@ export function renderOfflineHtml(spec: unknown): string {
           row.append(
             element('td','',parameter.name || ''),
             element('td','',parameter.schema?.type || 'unknown'),
-            element('td','',parameter.required ? 'Required' : 'Optional')
+            element('td','',parameter.required ? 'Required' : 'Optional'),
+            element('td','',parameter.description || '—')
           );
           tableBody.append(row);
         }
@@ -770,7 +799,10 @@ export function renderOfflineHtml(spec: unknown): string {
       if (operation.requestBody) {
         const section = element('section','');
         const heading = element('h3','','Request body');
-        heading.append(element('span','evidence',operation.requestBody['x-expressflow-evidence'] === 'clue' ? 'Code clue — verify' : 'Documented'));
+        const requestEvidence = operation.requestBody['x-expressflow-evidence'];
+        heading.append(element('span','evidence',requestEvidence === 'explicit'
+          ? 'Documented'
+          : requestEvidence === 'inferred' ? 'Inferred — review' : 'Code clue — verify'));
         section.append(heading);
         if (operation.requestBody.description) section.append(element('p','section-note',operation.requestBody.description));
         for (const [mediaType, media] of Object.entries(operation.requestBody.content || {})) {
@@ -805,7 +837,11 @@ export function renderOfflineHtml(spec: unknown): string {
         } else if (status === '204') {
           responseBlock.append(element('p','section-note','This response has no body.'));
         } else if (status === 'default') {
-          responseBlock.append(element('p','section-note','Add a response description and schema in your overrides.'));
+          if (response?.['x-expressflow-reason']) {
+            responseBlock.append(element('p','section-note','Why: ' + response['x-expressflow-reason']));
+          }
+          responseBlock.append(element('p','section-note',
+            response?.['x-expressflow-suggestion'] || 'Add a response description and schema in expressflow.overrides.json.'));
         }
         responseSection.append(responseBlock);
       }
@@ -827,21 +863,56 @@ export function renderOfflineHtml(spec: unknown): string {
       for (const [path, pathItem] of Object.entries(spec.paths || {})) {
         for (const [method, operation] of Object.entries(pathItem)) {
           if (!methods.includes(method)) continue;
-          const searchable = (method + ' ' + path + ' ' + (operation.summary || '') + ' ' + (operation.description || '')).toLowerCase();
+          const opTag = (operation.tags && operation.tags[0]) || 'General';
+          if (activeTag && opTag !== activeTag) continue;
+          const searchable = (method + ' ' + path + ' ' + opTag + ' ' + (operation.summary || '') + ' ' + (operation.description || '')).toLowerCase();
           if (!searchable.includes(query.toLowerCase())) continue;
-          found.push({path,method,operation});
+          found.push({path,method,operation,tag:opTag});
         }
       }
-      found.sort((a,b) => a.path.localeCompare(b.path) || methods.indexOf(a.method) - methods.indexOf(b.method));
+      found.sort((a,b) => a.tag.localeCompare(b.tag) || a.path.localeCompare(b.path) || methods.indexOf(a.method) - methods.indexOf(b.method));
       count.textContent = found.length + (found.length === 1 ? ' endpoint' : ' endpoints');
       if (!found.length) {
         root.append(element('p','empty','No endpoints match this search.'));
         return;
       }
+      const grouped = new Map();
       for (const item of found) {
-        const operation = operationElement(item.path,item.method,item.operation);
-        operation.open = openOperations.has(operation.dataset.operationKey);
-        root.append(operation);
+        if (!grouped.has(item.tag)) grouped.set(item.tag, []);
+        grouped.get(item.tag).push(item);
+      }
+      for (const [tag, items] of grouped) {
+        const group = element('section', 'tag-group');
+        group.append(element('h2', 'tag-heading', tag + ' (' + items.length + ')'));
+        for (const item of items) {
+          const operation = operationElement(item.path,item.method,item.operation);
+          operation.open = openOperations.has(operation.dataset.operationKey);
+          group.append(operation);
+        }
+        root.append(group);
+      }
+    }
+    function renderTagFilters() {
+      const container = document.getElementById('tag-filters');
+      if (!container) return;
+      container.replaceChildren();
+      const tags = new Set();
+      for (const pathItem of Object.values(spec.paths || {})) {
+        for (const [method, operation] of Object.entries(pathItem)) {
+          if (!methods.includes(method)) continue;
+          tags.add((operation.tags && operation.tags[0]) || 'General');
+        }
+      }
+      if (tags.size <= 1) return;
+      const allBtn = element('button', 'tag-chip' + (!activeTag ? ' active' : ''), 'All');
+      allBtn.type = 'button';
+      allBtn.addEventListener('click', () => { activeTag = ''; renderTagFilters(); draw(document.getElementById('search').value); });
+      container.append(allBtn);
+      for (const tag of [...tags].sort()) {
+        const btn = element('button', 'tag-chip' + (activeTag === tag ? ' active' : ''), tag);
+        btn.type = 'button';
+        btn.addEventListener('click', () => { activeTag = tag; renderTagFilters(); draw(document.getElementById('search').value); });
+        container.append(btn);
       }
     }
     document.getElementById('search').addEventListener('input', event => {
@@ -872,6 +943,7 @@ export function renderOfflineHtml(spec: unknown): string {
     document.getElementById('download-overrides').addEventListener('click',downloadOverrides);
     document.getElementById('share-docs').addEventListener('click',shareDocumentation);
     updateHeader();
+    renderTagFilters();
     draw('');
   </script>
 </body>

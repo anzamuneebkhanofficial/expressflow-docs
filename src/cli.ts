@@ -4,10 +4,10 @@ import { parseArgs } from "node:util";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { collectSourceFiles } from "./project/walker.js";
-import { parseSource } from "./parser.js";
-import { extractLiteralRoutes, type FoundRoute } from "./express/routes.js";
-import { extractMountPrefixes } from "./express/routes.js";
+import { collectSourceFiles, type SourceFile } from "./project/walker.js";
+import { parseSource, type ParsedSource } from "./parser.js";
+import type { FoundRoute } from "./express/routes.js";
+import { extractProjectRoutes, type RouteDiagnostic } from "./express/project-routes.js";
 import { extractContractHints, type ContractHints } from "./adapters/contracts.js";
 import { routesToOpenApi } from "./openapi.js";
 import { exportGenerated, renderRoutesMarkdown } from "./exporter.js";
@@ -19,7 +19,7 @@ import {
   type ExpressFlowOverrides,
 } from "./config.js";
 import { createServer } from "node:http";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import { Validator } from "@seriousme/openapi-schema-validator";
 import yazl from "yazl";
@@ -29,8 +29,8 @@ interface ScanResult {
   expressVersion: string;
   filesScanned: number;
   routes: FoundRoute[];
+  routeDiagnostics: RouteDiagnostic[];
   parseErrors: Array<{ file: string; line: number; column: number; message: string }>;
-  mountPrefixes: string[];
   contracts: ContractHints;
 }
 
@@ -60,17 +60,15 @@ async function scan(projectArg?: string): Promise<ScanResult> {
   const files = await collectSourceFiles(project.dir);
   const routes: FoundRoute[] = [];
   const parseErrors: ScanResult["parseErrors"] = [];
-  const mountPrefixes = new Set<string>();
   const contracts: ContractHints = { schemas: {}, responseStatuses: {}, warnings: [], authLikeNames: [] };
+  const parsedSources: Array<{ file: SourceFile; parsed: ParsedSource }> = [];
 
   for (const sourceFile of files) {
     const parsed = await parseSource(sourceFile.absolutePath, sourceFile.relativePath);
+    parsedSources.push({ file: sourceFile, parsed });
     if (parsed.error) {
       parseErrors.push({ file: parsed.file, ...parsed.error });
     } else {
-      const fileRoutes = extractLiteralRoutes(parsed);
-      routes.push(...fileRoutes);
-      for (const prefix of extractMountPrefixes(parsed)) mountPrefixes.add(prefix);
       const hints = extractContractHints(parsed);
       Object.assign(contracts.schemas, hints.schemas);
       for (const [status, methods] of Object.entries(hints.responseStatuses)) {
@@ -82,13 +80,15 @@ async function scan(projectArg?: string): Promise<ScanResult> {
     }
   }
 
+  const discovered = extractProjectRoutes(project.dir, parsedSources);
+  routes.push(...discovered.routes);
   return {
     project: path.basename(project.dir),
     expressVersion: project.expressVersion,
     filesScanned: files.length,
     routes,
+    routeDiagnostics: discovered.diagnostics,
     parseErrors,
-    mountPrefixes: [...mountPrefixes].sort(),
     contracts,
   };
 }
@@ -100,6 +100,13 @@ function printText(result: ScanResult, version: string): void {
 
   for (const route of result.routes) {
     console.log(`${route.method.padEnd(7)} ${route.path.padEnd(25)} ${route.file}:${route.line}:${route.column}`);
+  }
+
+  for (const diagnostic of result.routeDiagnostics) {
+    console.error(`${diagnostic.code} ${diagnostic.file}:${diagnostic.line}:${diagnostic.column} (${diagnostic.severity.toUpperCase()})`);
+    console.error(`  ${diagnostic.message}`);
+    if (diagnostic.why) console.error(`  WHY: ${diagnostic.why}`);
+    if (diagnostic.suggestion) console.error(`  SUGGESTION: ${diagnostic.suggestion}`);
   }
 
   for (const error of result.parseErrors) {
@@ -151,9 +158,11 @@ async function createZip(directory: string, zipFile: string, generatedFiles: str
     zip.addFile(path.join(directory, relativePath), relativePath, { mtime: fixedTime });
   }
   await new Promise<void>((resolve, reject) => {
-    zip.outputStream.pipe(createWriteStream(zipFile));
-    zip.outputStream.on("end", resolve);
+    const out = createWriteStream(zipFile);
+    out.on("error", reject);
     zip.outputStream.on("error", reject);
+    zip.outputStream.pipe(out);
+    out.on("close", resolve);
     zip.end();
   });
 }
@@ -163,7 +172,42 @@ async function validateSpec(spec: unknown): Promise<{ valid: boolean; errors?: u
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
     return { valid: false, errors: "OpenAPI document must be a JSON object." };
   }
-  return await validator.validate(spec as Record<string, unknown>);
+  const result = await validator.validate(spec as Record<string, unknown>);
+  if (!result.valid) return result;
+
+  const semanticErrors: string[] = [];
+  const doc = spec as { paths?: Record<string, Record<string, Record<string, unknown>>> };
+  const operationIds = new Set<string>();
+  const httpMethods = new Set(["get", "post", "put", "patch", "delete", "options", "head"]);
+  for (const [routePath, pathItem] of Object.entries(doc.paths ?? {})) {
+    if (!pathItem || typeof pathItem !== "object") continue;
+    const templateParams = [...routePath.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]!);
+    for (const [method, operation] of Object.entries(pathItem)) {
+      if (!httpMethods.has(method) || !operation || typeof operation !== "object") continue;
+      if (typeof operation.operationId === "string" && operation.operationId.length > 0) {
+        if (operationIds.has(operation.operationId)) {
+          semanticErrors.push(`Duplicate operationId "${operation.operationId}" at ${method.toUpperCase()} ${routePath}.`);
+        }
+        operationIds.add(operation.operationId);
+      }
+      const declaredPathParams = new Set(
+        (Array.isArray(operation.parameters) ? operation.parameters : [])
+          .filter((param): param is { in?: string; name?: string; required?: boolean } =>
+            Boolean(param && typeof param === "object"))
+          .filter((param) => param.in === "path" && typeof param.name === "string")
+          .map((param) => param.name!),
+      );
+      for (const paramName of templateParams) {
+        if (!declaredPathParams.has(paramName)) {
+          semanticErrors.push(`Missing path parameter declaration for "{${paramName}}" at ${method.toUpperCase()} ${routePath}.`);
+        }
+      }
+    }
+  }
+  if (semanticErrors.length > 0) {
+    return { valid: false, errors: semanticErrors };
+  }
+  return result;
 }
 
 function printHelp(): void {
@@ -179,6 +223,7 @@ Commands:
 Options:
   --project <folder>  Select the Express project folder
   --out <folder>      Select the generated or preview folder
+  --port <number>     Port for preview server (default: 4173)
   --no-zip            Skip the generated ZIP archive
   --json              Print scan output as JSON
   -h, --help          Show this help
@@ -201,6 +246,7 @@ function parseCliArgs(args: string[]) {
     options: {
       project: { type: "string" },
       out: { type: "string" },
+      port: { type: "string" },
       "no-zip": { type: "boolean" },
       json: { type: "boolean" },
       help: { type: "boolean", short: "h" },
@@ -210,8 +256,13 @@ function parseCliArgs(args: string[]) {
   });
 }
 
-async function preview(outputDir: string): Promise<number> {
-  const root = path.resolve(outputDir);
+function expressMajorVersion(version: string): 4 | 5 | "unknown" {
+  const major = /(?:^|[^\d])([45])\.\d/.exec(version)?.[1];
+  return major === "4" ? 4 : major === "5" ? 5 : "unknown";
+}
+
+async function preview(outputDir: string, port = 4173): Promise<number> {
+  const root = await realpath(path.resolve(outputDir));
   const info = await stat(root);
   if (!info.isDirectory()) throw new Error("The output folder does not exist.");
 
@@ -230,12 +281,21 @@ async function preview(outputDir: string): Promise<number> {
       return;
     }
     try {
-      const content = await readFile(absolute);
-      const extension = path.extname(absolute).toLowerCase();
+      const real = await realpath(absolute);
+      if (real !== root && !real.startsWith(root + path.sep)) {
+        response.writeHead(403);
+        response.end("Forbidden");
+        return;
+      }
+      const content = await readFile(real);
+      const extension = path.extname(real).toLowerCase();
       const contentType = extension === ".html" ? "text/html"
         : extension === ".js" ? "text/javascript"
           : extension === ".json" ? "application/json"
-            : "application/octet-stream";
+            : extension === ".yaml" || extension === ".yml" ? "application/yaml"
+              : extension === ".md" ? "text/markdown"
+                : extension === ".txt" ? "text/plain"
+                  : "application/octet-stream";
       response.writeHead(200, { "Content-Type": `${contentType}; charset=utf-8` });
       response.end(content);
     } catch {
@@ -244,8 +304,12 @@ async function preview(outputDir: string): Promise<number> {
     }
   });
 
-  await new Promise<void>((resolve) => server.listen(4173, "127.0.0.1", resolve));
-  console.log("Preview: http://127.0.0.1:4173");
+  const shutdown = () => { server.close(); };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  console.log(`Preview: http://127.0.0.1:${port}`);
   console.log("Press Ctrl+C to stop.");
   return 0;
 }
@@ -286,10 +350,14 @@ async function main(): Promise<number> {
   }
 
   if (command === "preview") {
-    return await preview(values.out ?? "expressflow-docs");
+    const portValue = values.port ? Number(values.port) : 4173;
+    if (!Number.isInteger(portValue) || portValue < 1 || portValue > 65535) {
+      console.error("EF100 Invalid --port value; expected an integer between 1 and 65535.");
+      return 1;
+    }
+    return await preview(values.out ?? "expressflow-docs", portValue);
   }
 
-  const result = await scan(values.project);
   if (command === "validate") {
     const project = await findProject(values.project);
     const outputDir = path.resolve(project.dir, values.out ?? "expressflow-docs");
@@ -310,6 +378,8 @@ async function main(): Promise<number> {
     }
   }
 
+  const result = await scan(values.project);
+
   if (values.json) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else {
@@ -322,11 +392,25 @@ async function main(): Promise<number> {
   const project = await findProject(values.project);
   const config = await readOptionalJson<ExpressFlowConfig>(path.join(project.dir, "expressflow.config.json"));
   const overrides = await readOptionalJson<ExpressFlowOverrides>(path.join(project.dir, "expressflow.overrides.json"));
+  const priorDiagnosticCount = result.routeDiagnostics.length;
   let spec = routesToOpenApi(
     result.routes,
     config?.project?.title || `${result.project} API`,
     config?.project?.version || "1.0.0",
+    expressMajorVersion(result.expressVersion),
+    result.routeDiagnostics,
   );
+  for (const diagnostic of result.routeDiagnostics.slice(priorDiagnosticCount)) {
+    console.error(`${diagnostic.code} ${diagnostic.file}:${diagnostic.line}:${diagnostic.column} (${diagnostic.severity.toUpperCase()})`);
+    console.error(`  ${diagnostic.message}`);
+    if (diagnostic.why) console.error(`  WHY: ${diagnostic.why}`);
+    if (diagnostic.suggestion) console.error(`  SUGGESTION: ${diagnostic.suggestion}`);
+  }
+  const blockingErrors = result.routeDiagnostics.filter((diagnostic) => diagnostic.severity === "error");
+  if (blockingErrors.length > 0) {
+    console.error(`Blocked: ${blockingErrors.length} critical route error(s) must be fixed before generating documentation.`);
+    return 2;
+  }
   if (config?.project?.description?.trim()) {
     spec.info.description = config.project.description.trim();
   }
@@ -352,18 +436,36 @@ async function main(): Promise<number> {
   }
 
   const outputDir = path.resolve(project.dir, values.out ?? config?.output?.directory ?? "expressflow-docs");
-  const fixList = result.routes.length === 0
-    ? "# Fix list\n\nNo routes were found. Check the entry file and route patterns.\n"
-    : "# Fix list\n\nUse `expressflow.overrides.json` to document missing contracts. AI-written entries must be checked by a person.\n";
+  const fixList = [
+    "# Fix list",
+    "",
+    ...(result.routes.length === 0
+      ? ["No routes were found. Check the entry file and route patterns.", ""]
+      : []),
+    ...result.routeDiagnostics.map((diagnostic) => [
+      `- **${diagnostic.code} ${diagnostic.file}:${diagnostic.line}:${diagnostic.column}** (${diagnostic.severity.toUpperCase()}): ${diagnostic.message}`,
+      ...(diagnostic.why ? [`  - **WHY:** ${diagnostic.why}`] : []),
+      ...(diagnostic.suggestion ? [`  - **SUGGESTION:** ${diagnostic.suggestion}`] : []),
+    ].join("\n")),
+    ...(result.routes.length > 0
+      ? ["", "Use `expressflow.overrides.json` for missing contract details. AI-written entries must be checked by a person."]
+      : []),
+    "",
+  ].join("\n");
   const exported = await exportGenerated({
     directory: outputDir,
     spec,
     markdown: renderRoutesMarkdown(spec),
     fixList,
     reportJson: JSON.stringify({
-      state: result.parseErrors.length ? "BLOCKED" : "READY WITH REVIEW NOTES",
+      state: result.parseErrors.length
+        ? "BLOCKED"
+        : result.routeDiagnostics.length
+          ? "PARTIAL"
+          : "READY WITH REVIEW NOTES",
       routesFound: result.routes.length,
       routes: result.routes,
+      routeDiagnostics: result.routeDiagnostics,
       parseErrors: result.parseErrors,
     }, null, 2) + "\n",
   });
@@ -374,7 +476,7 @@ async function main(): Promise<number> {
   }
 
   console.log(`Created: ${path.relative(project.dir, outputDir)}/`);
-  console.log(`State: READY WITH REVIEW NOTES`);
+  console.log(`State: ${result.routeDiagnostics.length ? "PARTIAL" : "READY WITH REVIEW NOTES"}`);
   console.log(`Routes: ${result.routes.length} found`);
   console.log("Next: npx expressflow-docs preview");
   return 0;

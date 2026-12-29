@@ -1,0 +1,8 @@
+{
+  "name": "expressflow-commonjs-factory-fixture",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "express": "^4.22.3"
+  }
+}

@@ -1,5 +1,6 @@
-import { readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import ignore from "ignore";
 
 export interface SourceFile {
   absolutePath: string;
@@ -15,11 +16,28 @@ const SKIPPED_DIRS = new Set([
   "test",
   "tests",
   "__tests__",
+  "expressflow-docs",
 ]);
 
-export async function collectSourceFiles(projectDir: string): Promise<SourceFile[]> {
+async function loadGitignore(root: string): Promise<ReturnType<typeof ignore> | null> {
+  try {
+    const content = await readFile(path.join(root, ".gitignore"), "utf8");
+    const matcher = ignore();
+    matcher.add(content);
+    return matcher;
+  } catch {
+    return null;
+  }
+}
+
+export async function collectSourceFiles(
+  projectDir: string,
+  extraIgnoredDirs: string[] = [],
+): Promise<SourceFile[]> {
   const root = path.resolve(projectDir);
   const files: SourceFile[] = [];
+  const ignoredDirs = new Set([...SKIPPED_DIRS, ...extraIgnoredDirs.map((dir) => path.basename(dir))]);
+  const gitignore = await loadGitignore(root);
 
   async function walk(dir: string): Promise<void> {
     const entries = await readdir(dir, { withFileTypes: true });
@@ -27,8 +45,12 @@ export async function collectSourceFiles(projectDir: string): Promise<SourceFile
       if (entry.isSymbolicLink()) continue;
 
       const absolutePath = path.join(dir, entry.name);
+      const relativePath = path.relative(root, absolutePath).split(path.sep).join("/");
+      if (gitignore && gitignore.ignores(entry.isDirectory() ? `${relativePath}/` : relativePath)) {
+        continue;
+      }
       if (entry.isDirectory()) {
-        if (!SKIPPED_DIRS.has(entry.name)) await walk(absolutePath);
+        if (!ignoredDirs.has(entry.name)) await walk(absolutePath);
         continue;
       }
 
@@ -38,7 +60,7 @@ export async function collectSourceFiles(projectDir: string): Promise<SourceFile
 
       files.push({
         absolutePath,
-        relativePath: path.relative(root, absolutePath).split(path.sep).join("/"),
+        relativePath,
       });
     }
   }

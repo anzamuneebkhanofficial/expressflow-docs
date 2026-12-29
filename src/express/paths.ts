@@ -10,9 +10,9 @@ export function convertExpressPath(expressPath: string, expressMajor: 4 | 5 | "u
   }
 
   if (expressPath.includes("*") && expressMajor === 5) {
-    const converted = expressPath.replace(/:?[*](\w*)/, (_match, name: string) => `{${name || "wildcard"}}`);
+    const converted = expressPath.replace(/:?[*](\w*)/g, (_match, name: string) => `{${name || "wildcard"}}`);
     return {
-      openApiPaths: [converted.replace(/\/\{([^}]*)\}/g, "/{$1}")],
+      openApiPaths: [converted],
       unresolved: false,
       notes: ["Express wildcard paths may contain slashes."],
     };
@@ -22,27 +22,39 @@ export function convertExpressPath(expressPath: string, expressMajor: 4 | 5 | "u
     return { openApiPaths: [], unresolved: true, notes: ["Regular expression paths require an override or a literal path."] };
   }
 
-  const optionalSuffix = /\/:([A-Za-z0-9_]+)\?$/.exec(expressPath);
-  if (optionalSuffix) {
-    const name = optionalSuffix[1]!;
-    const base = expressPath.replace(/\/:[A-Za-z0-9_]+\?$/, "");
+  const optionalMatches = [...expressPath.matchAll(/\/:([A-Za-z0-9_]+)\?/g)];
+  if (optionalMatches.length === 1) {
+    const fullMatch = optionalMatches[0]![0]!;
+    const name = optionalMatches[0]![1]!;
+    const without = expressPath.replace(fullMatch, "") || "/";
+    const withParam = expressPath.replace(fullMatch, `/{${name}}`);
     return {
-      openApiPaths: [base, expressPath.replace(`:${name}?`, `{${name}}`)],
+      openApiPaths: [without, withParam],
       unresolved: false,
       notes: [],
     };
   }
 
   if (expressPath.includes("{/") && expressMajor === 5) {
-    const base = expressPath.replace(/\{\/:[^}]+\}/g, "").replace(/\/$/, "");
-    const parameter = expressPath.match(/:([A-Za-z0-9_]+)\}/)?.[1];
-    return {
-      openApiPaths: parameter
-        ? [base || "/", `${base}/{${parameter}}`]
-        : [],
-      unresolved: !parameter,
-      notes: [],
-    };
+    const groups = [...expressPath.matchAll(/\{\/:([A-Za-z0-9_]+)\}/g)];
+    if (groups.length > 0) {
+      let paths = [expressPath];
+      for (const group of groups) {
+        const token = group[0]!;
+        const name = group[1]!;
+        paths = paths.flatMap((candidate) => [
+          candidate.replace(token, ""),
+          candidate.replace(token, `/{${name}}`),
+        ]);
+      }
+      const unique = [...new Set(paths.map((item) => item.replace(/\/+/g, "/").replace(/\/$/, "") || "/"))];
+      return {
+        openApiPaths: unique,
+        unresolved: false,
+        notes: [],
+      };
+    }
+    return { openApiPaths: [], unresolved: true, notes: ["Unsupported Express 5 optional segment pattern."] };
   }
 
   let converted = expressPath;

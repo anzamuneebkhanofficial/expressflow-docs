@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Resolved common static cross-file Express router mounts, including nested and
+  repeated mounts, exported app factories, and extensionless imports with dotted
+  filenames; expanded literal route path arrays.
+- Added source-located diagnostics for unresolved dynamic paths, unreachable
+  routers, router import aliases, and duplicate operations.
+- Avoided treating request-level methods such as `req.get("Origin")` as routes.
+- Passed the detected Express major version into route-path conversion and
+  prevented conflicting parameterized routes from being silently collapsed.
+
 ## 0.1.4 - 2026-12-29
 
 - Added contributor onboarding, a Code of Conduct, and GitHub issue and pull

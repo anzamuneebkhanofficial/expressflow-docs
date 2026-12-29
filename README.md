@@ -255,15 +255,22 @@ for secrets or internal information before sharing.
 The scanner recursively reads `.js`, `.cjs`, `.mjs`, `.ts`, `.cts`, and `.mts`
 files up to 2 MB, while skipping common dependency, build, coverage, and test
 folders. It recognizes supported literal route declarations such as
-`app.get("/users/:id", handler)` and `router.route("/users").get(handler)`.
+`app.get("/users/:id", handler)` and `router.route("/users").get(handler)`. It
+resolves common relative CommonJS, ESM, and TypeScript router imports, joins
+nested and repeated `app.use()` / `router.use()` mount prefixes, expands literal
+arrays of paths, and follows exported app factories that return an Express app.
+It reports unresolved dynamic route paths and router mounts with source
+locations.
 
 It does not execute the app, middleware, config, scripts, or tests. Dynamic route
-strings, complete multi-file router mounting and prefix resolution, comprehensive
+strings, runtime-selected routers, TypeScript path aliases, and package-based
+router imports are not resolved. Such router imports and routes without a
+statically reachable app mount are reported as review diagnostics. Comprehensive
 authentication and middleware behavior, and exhaustive request/response contract
-extraction are not supported. The scanner can miss routes or infer incomplete or
-incorrect details, especially in complex applications. Check `report.json`,
-`fix-list.md`, and every generated endpoint against your implementation and live
-API before using the docs as a contract.
+extraction are not supported. The scanner can still miss routes or infer
+incomplete details in complex applications. Check `report.json`, `fix-list.md`,
+and every generated endpoint against your implementation and live API before
+using the docs as a contract.
 
 ## Troubleshooting
 

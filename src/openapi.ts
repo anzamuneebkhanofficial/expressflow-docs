@@ -1,5 +1,6 @@
 import { joinPaths, convertExpressPath } from "./express/paths.js";
 import type { FoundRoute } from "./express/routes.js";
+import type { RouteDiagnostic } from "./express/project-routes.js";
 
 export interface OpenApiDocument {
   openapi: "3.1.2";
@@ -14,6 +15,8 @@ export function routesToOpenApi(
   routes: FoundRoute[],
   title = "ExpressFlow API",
   version = "1.0.0",
+  expressMajor: 4 | 5 | "unknown" = "unknown",
+  diagnostics?: RouteDiagnostic[],
 ): OpenApiDocument {
   const document: OpenApiDocument = {
     openapi: "3.1.2",
@@ -21,30 +24,66 @@ export function routesToOpenApi(
     paths: {},
     components: {},
   };
+  const emittedOperations = new Map<string, { path: string; route: FoundRoute }>();
+  const usedOperationIds = new Set<string>();
 
   for (const route of routes) {
     const mountPrefix = route.mountChain?.join("") ?? "";
     const fullExpressPath = joinPaths(mountPrefix, route.path);
-    const converted = convertExpressPath(fullExpressPath, "unknown");
+    const converted = convertExpressPath(fullExpressPath, expressMajor);
+    if (converted.unresolved || converted.openApiPaths.length === 0) {
+      diagnostics?.push({
+        code: "EF202",
+        severity: "warning",
+        file: route.file,
+        line: route.line,
+        column: route.column,
+        message: `Cannot represent route path "${fullExpressPath}" in OpenAPI${converted.notes.length ? `: ${converted.notes.join(" ")}` : "."}`,
+      });
+      continue;
+    }
 
     for (const openApiPath of converted.openApiPaths) {
-      document.paths[openApiPath] ??= {};
       for (const method of route.method === "ALL"
         ? ["get", "post", "put", "patch", "delete"]
         : [route.method.toLowerCase()]) {
-        if (document.paths[openApiPath][method]) continue;
+        const canonicalPath = openApiPath.replace(/\{[^}]+\}/g, "{}");
+        const operationKey = `${method}:${canonicalPath}`;
+        const first = emittedOperations.get(operationKey);
+        if (first) {
+          if (!diagnostics?.some((diagnostic) =>
+            diagnostic.code === "EF204" &&
+            diagnostic.file === route.file &&
+            diagnostic.line === route.line &&
+            diagnostic.column === route.column)) {
+            diagnostics?.push({
+              code: "EF204",
+              severity: "error",
+              file: route.file,
+              line: route.line,
+              column: route.column,
+              message: `${method.toUpperCase()} ${openApiPath} conflicts with ${method.toUpperCase()} ${first.path}; the first operation was kept.`,
+            });
+          }
+          continue;
+        }
+        emittedOperations.set(operationKey, { path: openApiPath, route });
+        document.paths[openApiPath] ??= {};
         const requestBody = route.requestBody
           ? {
-              description: "Fields observed in request.body. Confirm their types and requirements.",
+              description: route.requestBody.evidence === "inferred"
+                ? "Fields and validation rules inferred from source. Review before treating them as a contract."
+                : "Fields observed in request.body. Confirm their types and requirements.",
+              required: route.requestBody.required,
               content: {
                 [route.requestBody.contentType === "application/json" ? "application/json" : "*/*"]: {
                   schema: {
                     ...route.requestBody.schema,
-                    "x-expressflow-evidence": "clue",
+                    "x-expressflow-evidence": route.requestBody.evidence,
                   },
                 },
               },
-              "x-expressflow-evidence": "clue",
+              "x-expressflow-evidence": route.requestBody.evidence,
               "x-expressflow-fields": route.requestBody.fields,
             }
           : undefined;
@@ -81,13 +120,22 @@ export function routesToOpenApi(
         );
         if (Object.keys(responses).length === 0) {
           responses.default = {
-            description: "No response could be confirmed from this handler.",
+            description: "No response could be resolved from this handler. Add a verified response in expressflow.overrides.json.",
             "x-expressflow-evidence": "unknown",
+            "x-expressflow-reason": "No supported res.json(), res.send(), or res.sendStatus() pattern was found in the statically analyzed handler.",
+            "x-expressflow-suggestion": "Add an explicit response contract in expressflow.overrides.json or return responses using res.status(code).json(...).",
           };
         }
         const summary = createSummary(method, openApiPath);
+        let operationId = createOperationId(method, openApiPath);
+        if (usedOperationIds.has(operationId)) {
+          let suffix = 2;
+          while (usedOperationIds.has(`${operationId}${suffix}`)) suffix += 1;
+          operationId = `${operationId}${suffix}`;
+        }
+        usedOperationIds.add(operationId);
         document.paths[openApiPath][method] = {
-          operationId: createOperationId(method, openApiPath),
+          operationId,
           summary,
           description: createDescription(method, openApiPath),
           tags: [tagFromPath(openApiPath)],
@@ -112,36 +160,49 @@ export function routesToOpenApi(
 }
 
 function createOperationId(method: string, openApiPath: string): string {
-  const slug = openApiPath
-    .replace(/[{}]/g, "")
-    .replace(/[^A-Za-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .toLowerCase();
-  return `${method}_${slug || "root"}`;
+  const parts = openApiPath
+    .split("/")
+    .filter(Boolean)
+    .map((part) => part.replace(/[{}]/g, ""))
+    .filter((part) => !/^api$/i.test(part) && !/^v\d+$/i.test(part))
+    .flatMap((part) => part.split(/[^A-Za-z0-9]+/))
+    .filter(Boolean)
+    .map((part) => part[0]!.toUpperCase() + part.slice(1).toLowerCase());
+  return `${method.toLowerCase()}${parts.join("") || "Root"}`;
 }
 
 function tagFromPath(openApiPath: string): string {
-  const segment = openApiPath.split("/").find((part) => part && !part.includes("{"));
-  return segment ? segment[0]!.toUpperCase() + segment.slice(1) : "General";
+  const segments = openApiPath.split("/").filter((part) => part && !part.includes("{"));
+  const resource = segments.find((part) => !/^api$/i.test(part) && !/^v\d+$/i.test(part)) ?? segments[0];
+  return resource ? resource[0]!.toUpperCase() + resource.slice(1) : "General";
+}
+
+function singularize(word: string): string {
+  const lower = word.toLowerCase();
+  if (lower.endsWith("ss") || lower.endsWith("us") || lower.endsWith("is")) return word;
+  if (lower.endsWith("ies") && word.length > 3) return `${word.slice(0, -3)}y`;
+  if (lower.endsWith("s") && word.length > 1) return word.slice(0, -1);
+  return word;
 }
 
 function resourceFromPath(openApiPath: string): { singular: string; plural: string; hasId: boolean } {
   const segments = openApiPath.split("/").filter(Boolean);
   const resource = [...segments].reverse().find((part) => !part.startsWith("{")) ?? "resource";
-  const plural = resource;
-  const singular = resource.endsWith("ies")
-    ? `${resource.slice(0, -3)}y`
-    : resource.endsWith("s")
-      ? resource.slice(0, -1)
-      : resource;
+  const lastSegment = segments[segments.length - 1] ?? "";
   return {
-    singular,
-    plural,
-    hasId: segments.some((part) => part.startsWith("{")),
+    singular: singularize(resource),
+    plural: resource,
+    hasId: lastSegment.startsWith("{"),
   };
 }
 
 function createSummary(method: string, openApiPath: string): string {
+  const normalized = openApiPath.toLowerCase();
+  if (method.toLowerCase() === "get") {
+    if (/^\/api\/v\d+$/.test(normalized)) return "Get API information";
+    if (normalized.endsWith("/health/live")) return "Check API liveness";
+    if (normalized.endsWith("/health/ready")) return "Check API readiness";
+  }
   const resource = resourceFromPath(openApiPath);
   switch (method.toLowerCase()) {
     case "get":
@@ -180,10 +241,18 @@ function createDescription(method: string, openApiPath: string): string {
 }
 
 function parameterSchemas(openApiPath: string, route: FoundRoute): unknown[] {
-  return [...openApiPath.matchAll(/\{([^}]+)\}/g)].map((match) => ({
+  const pathParams = [...openApiPath.matchAll(/\{([^}]+)\}/g)].map((match) => ({
     name: match[1],
     in: "path",
     required: true,
     schema: { type: route.numericPathParams?.includes(match[1]!) ? "integer" : "string" },
   }));
+  const queryParams = (route.queryParams ?? []).map((param) => ({
+    name: param.name,
+    in: "query",
+    required: false,
+    description: param.description,
+    schema: param.schema,
+  }));
+  return [...pathParams, ...queryParams];
 }

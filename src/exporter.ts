@@ -6,6 +6,7 @@ import {
   readFile,
   readdir,
   rename,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
@@ -181,7 +182,7 @@ async function atomicWrite(file: string, contents: string): Promise<void> {
     await rename(temporary, file);
   } finally {
     try {
-      await import("node:fs/promises").then((fs) => fs.rm(temporary, { force: true }));
+      await rm(temporary, { force: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }

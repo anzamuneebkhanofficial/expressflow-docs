@@ -1,0 +1,8 @@
+{
+  "name": "expressflow-imported-contract-fixture",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "express": "^4.22.3"
+  }
+}
