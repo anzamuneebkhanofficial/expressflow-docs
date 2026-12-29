@@ -1,6 +1,6 @@
 {
   "name": "expressflow-docs",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Generate reviewable, interactive API docs and OpenAPI from Express source code",
   "keywords": [
     "express",
@@ -45,7 +45,6 @@
     "get-tsconfig": "4.14.8",
     "ignore": "7.0.18",
     "oxc-resolver": "11.25.1",
-    "tinyglobby": "0.2.17",
     "yaml": "2.9.1",
     "yazl": "3.3.1"
   },

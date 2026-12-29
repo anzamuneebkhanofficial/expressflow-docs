@@ -1,4 +1,6 @@
 import path from "node:path";
+import { createPathsMatcher, getTsconfig } from "get-tsconfig";
+import { ResolverFactory } from "oxc-resolver";
 import { collectSourceFiles, type SourceFile } from "../project/walker.js";
 import { parseSource, type ParsedSource } from "../parser.js";
 import {
@@ -17,6 +19,8 @@ interface ResolvedValue {
   id?: string;
   module?: ModuleModel;
   functionNode?: AstNode;
+  objectNode?: AstNode;
+  mergeParams?: boolean;
 }
 
 interface ImportBinding {
@@ -48,6 +52,7 @@ interface MountEdge {
   file: string;
   line: number;
   column: number;
+  authRequired?: boolean;
 }
 
 export interface RouteDiagnostic {
@@ -320,16 +325,82 @@ function exportMemberName(value: AstNode): string | null {
     : staticName(value.property);
 }
 
+interface ModuleResolver {
+  resolve(importer: ModuleModel, specifier: string, modules: Map<string, ModuleModel>): ModuleModel | null;
+}
+
+const activeResolvers = new WeakMap<Map<string, ModuleModel>, ModuleResolver>();
+
+function createModuleResolver(projectDir: string): ModuleResolver {
+  const tsconfig = getTsconfig(projectDir);
+  const pathsMatcher = tsconfig ? createPathsMatcher(tsconfig) : null;
+  const oxcResolver = new ResolverFactory({
+    extensions: SOURCE_EXTENSIONS,
+    conditionNames: ["node", "import", "require", "default"],
+    mainFields: ["module", "main"],
+    extensionAlias: {
+      ".js": [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"],
+      ".mjs": [".mts", ".mjs"],
+      ".cjs": [".cts", ".cjs"],
+    },
+  });
+
+  function matchCandidates(base: string, modules: Map<string, ModuleModel>): ModuleModel | null {
+    const extension = path.extname(base);
+    const candidates = SOURCE_EXTENSIONS.includes(extension)
+      ? [base, ...SOURCE_EXTENSIONS.map((ext) => base.slice(0, -extension.length) + ext)]
+      : [
+          base,
+          ...SOURCE_EXTENSIONS.map((ext) => base + ext),
+          ...SOURCE_EXTENSIONS.map((ext) => path.join(base, `index${ext}`)),
+        ];
+    for (const candidate of candidates) {
+      const found = modules.get(path.resolve(candidate));
+      if (found) return found;
+    }
+    return null;
+  }
+
+  return {
+    resolve(importer, specifier, modules) {
+      if (specifier.startsWith(".")) {
+        const base = path.resolve(path.dirname(importer.file.absolutePath), specifier);
+        return matchCandidates(base, modules);
+      }
+      if (specifier === "express" || specifier.startsWith("node:")) return null;
+      if (pathsMatcher) {
+        const matched = pathsMatcher(specifier);
+        for (const candidateBase of matched) {
+          const found = matchCandidates(candidateBase, modules);
+          if (found) return found;
+        }
+      }
+      try {
+        const resolved = oxcResolver.sync(path.dirname(importer.file.absolutePath), specifier);
+        if (resolved.path && !resolved.path.includes(`${path.sep}node_modules${path.sep}`)) {
+          const found = modules.get(path.resolve(resolved.path));
+          if (found) return found;
+        }
+      } catch {
+        // Unresolvable external/alias specifier; caller reports EF205 if it is a router mount.
+      }
+      return null;
+    },
+  };
+}
+
 function modulePathFor(importer: ModuleModel, specifier: string, modules: Map<string, ModuleModel>): ModuleModel | null {
+  const resolver = activeResolvers.get(modules);
+  if (resolver) return resolver.resolve(importer, specifier, modules);
   if (!specifier.startsWith(".")) return null;
   const base = path.resolve(path.dirname(importer.file.absolutePath), specifier);
   const extension = path.extname(base);
   const candidates = SOURCE_EXTENSIONS.includes(extension)
-    ? [base, ...SOURCE_EXTENSIONS.map((extension) => base.slice(0, -path.extname(base).length) + extension)]
+    ? [base, ...SOURCE_EXTENSIONS.map((ext) => base.slice(0, -extension.length) + ext)]
     : [
         base,
-        ...SOURCE_EXTENSIONS.map((extension) => base + extension),
-        ...SOURCE_EXTENSIONS.map((extension) => path.join(base, `index${extension}`)),
+        ...SOURCE_EXTENSIONS.map((ext) => base + ext),
+        ...SOURCE_EXTENSIONS.map((ext) => path.join(base, `index${ext}`)),
       ];
   for (const candidate of candidates) {
     const found = modules.get(path.resolve(candidate));
@@ -350,6 +421,18 @@ function resolveExport(
   nextVisited.add(key);
   const expression = model.exports.get(name);
   if (expression !== undefined) return resolveValue(model, expression, modules, nextVisited, `${moduleId(model.file)}#${name}`);
+  if (name !== "default" && model.exports.has("default")) {
+    const defaultValue = resolveValue(model, model.exports.get("default"), modules, nextVisited, `${moduleId(model.file)}#default`);
+    if (defaultValue?.kind === "namespace" && defaultValue.objectNode && defaultValue.module) {
+      const props = Array.isArray(defaultValue.objectNode.properties) ? defaultValue.objectNode.properties : [];
+      for (const rawProp of props) {
+        const entry = propertyValue(rawProp);
+        if (entry?.name === name) {
+          return resolveValue(defaultValue.module, entry.value, modules, nextVisited);
+        }
+      }
+    }
+  }
   const reExport = model.reExports.get(name);
   if (reExport) {
     const target = modulePathFor(model, reExport.specifier, modules);
@@ -417,14 +500,31 @@ function resolveValue(
   if (
     current.type === "FunctionDeclaration" ||
     current.type === "FunctionExpression" ||
-    current.type === "ArrowFunctionExpression"
+    current.type === "ArrowFunctionExpression" ||
+    current.type === "ObjectMethod"
   ) {
     return { kind: "app-factory", id: identity, functionNode: current, module: model };
   }
 
+  if (current.type === "ObjectExpression") {
+    return { kind: "namespace", id: identity, objectNode: current, module: model };
+  }
+
   if (current.type === "CallExpression") {
     const callee = resolveValue(model, current.callee, modules, visited);
-    if (callee?.kind === "router-factory") return { kind: "router", id: identity };
+    if (callee?.kind === "router-factory") {
+      const optionsArg = astNode(callArguments(expression)[0]);
+      let mergeParams = false;
+      if (optionsArg?.type === "ObjectExpression" && Array.isArray(optionsArg.properties)) {
+        for (const prop of optionsArg.properties) {
+          const entry = propertyValue(prop);
+          if (entry?.name === "mergeParams" && astNode(entry.value)?.type === "BooleanLiteral") {
+            mergeParams = astNode(entry.value)?.value === true;
+          }
+        }
+      }
+      return { kind: "router", id: identity, mergeParams };
+    }
     if (callee?.kind === "express") return { kind: "app", id: identity };
     if (identifier(current.callee) === "require") {
       const specifier = stringLiteral(callArguments(expression)[0]);
@@ -439,6 +539,15 @@ function resolveValue(
     const property = memberName(current);
     const receiver = resolveValue(model, current.object, modules, visited);
     if (receiver?.kind === "express" && property === "Router") return { kind: "router-factory" };
+    if (receiver?.kind === "namespace" && receiver.objectNode && receiver.module && property) {
+      const props = Array.isArray(receiver.objectNode.properties) ? receiver.objectNode.properties : [];
+      for (const rawProp of props) {
+        const entry = propertyValue(rawProp);
+        if (entry?.name === property) {
+          return resolveValue(receiver.module, entry.value, modules, visited);
+        }
+      }
+    }
     if (receiver?.kind === "namespace" && receiver.module && property) {
       return resolveExport(receiver.module, property, modules, visited);
     }
@@ -661,23 +770,66 @@ function routeHandlerSources(
   return sources;
 }
 
+const AUTH_MIDDLEWARE_PATTERN = /^(auth|authenticate|requireAuth|verifyToken|verifyJwt|protect|ensureAuth|jwtAuth|requireRole)/i;
+
+function isAuthMiddlewareExpression(expression: unknown): boolean {
+  const current = astNode(expression);
+  if (!current) return false;
+  if (current.type === "Identifier" && typeof current.name === "string") {
+    return AUTH_MIDDLEWARE_PATTERN.test(current.name);
+  }
+  if (current.type === "MemberExpression") {
+    const prop = memberName(current);
+    return prop !== null && AUTH_MIDDLEWARE_PATTERN.test(prop);
+  }
+  if (current.type === "CallExpression") {
+    const calleeName = memberName(current.callee) ?? identifier(current.callee);
+    return calleeName !== null && AUTH_MIDDLEWARE_PATTERN.test(calleeName);
+  }
+  if (current.type === "ArrayExpression" && Array.isArray(current.elements)) {
+    return current.elements.some((el) => isAuthMiddlewareExpression(el));
+  }
+  return false;
+}
+
+function routerReadsParam(routes: RawRoute[], paramName: string): boolean {
+  for (const route of routes) {
+    if (route.numericPathParams?.includes(paramName)) return true;
+  }
+  return false;
+}
+
 function extractGraph(
   projectDir: string,
   sources: Array<{ file: SourceFile; parsed: ParsedSource }>,
 ): ProjectRouteDiscovery {
   const modules = new Map<string, ModuleModel>();
+  activeResolvers.set(modules, createModuleResolver(projectDir));
   for (const source of sources) {
     modules.set(moduleId(source.file), makeModule(source.file, source.parsed));
   }
   const moduleByProgram = new Map<unknown, ModuleModel>();
+  let projectHasJsonParser = false;
   for (const model of modules.values()) {
-    if (model.parsed.ast?.program) moduleByProgram.set(model.parsed.ast.program, model);
+    if (model.parsed.ast?.program) {
+      moduleByProgram.set(model.parsed.ast.program, model);
+      if (!projectHasJsonParser) {
+        visitAst(model.parsed.ast.program, (node) => {
+          if (node.type === "CallExpression" && memberName(node.callee) === "json") {
+            const callee = astNode(node.callee);
+            if (identifier(callee?.object) === "express") projectHasJsonParser = true;
+          }
+        });
+      }
+    }
   }
 
   const roots: string[] = [];
   const routes: RawRoute[] = [];
   const mounts: MountEdge[] = [];
   const diagnostics: RouteDiagnostic[] = [];
+  const routerMergeParams = new Map<string, boolean>();
+  const routerAuthRequired = new Set<string>();
 
   function analyzeAst(model: ModuleModel, ast: unknown): void {
     visitAst(ast, (node) => {
@@ -693,7 +845,12 @@ function extractGraph(
         const parent = resolveValue(model, callee.object, modules, new Set());
         if (!parent || (parent.kind !== "app" && parent.kind !== "router") || !parent.id) return;
         const mount = mountPathArguments(args);
-        for (const expression of args.slice(mount.offset)) {
+        const mountArgs = args.slice(mount.offset);
+        const mountHasAuth = mountArgs.some((expr) => isAuthMiddlewareExpression(expr));
+        if (mountHasAuth && mountArgs.every((expr) => mountTargets(model, expr, modules).length === 0)) {
+          routerAuthRequired.add(parent.id);
+        }
+        for (const expression of mountArgs) {
           const targets = mountTargets(model, expression, modules);
           if (targets.length === 0) {
             const unresolved = unresolvedRouterMount(model, expression, modules);
@@ -705,18 +862,22 @@ function extractGraph(
                 ...location,
                 message: `Cannot resolve mounted router "${unresolved.name}"${unresolved.specifier ? ` imported from "${unresolved.specifier}"` : ""}; its routes are not included.`,
                 why: "The static analyzer could not map this import specifier to a scanned source file.",
-                suggestion: "Use a relative import path or configure TypeScript paths so the target router file can be resolved statically.",
+                suggestion: "Use a relative import path or configure TypeScript paths in tsconfig.json so the target router file can be resolved statically.",
               });
             }
           }
           for (const target of targets) {
             if (target.id) {
+              if (target.kind === "router") {
+                routerMergeParams.set(target.id, target.mergeParams === true);
+              }
               mounts.push({
                 parentId: parent.id,
                 childId: target.id,
                 prefixes: mount.prefixes,
                 file: model.file.relativePath,
                 ...location,
+                authRequired: mountHasAuth,
               });
             }
           }
@@ -751,11 +912,13 @@ function extractGraph(
       }
 
       const handlers = chainedRoute ? args : args.slice(1);
+      const routeHasAuth = handlers.some((expr) => isAuthMiddlewareExpression(expr));
+      if (target.kind === "router" && target.mergeParams !== undefined) {
+        routerMergeParams.set(target.id, target.mergeParams);
+      }
       const contractOptions: HandlerContractOptions = {
         handlers: routeHandlerSources(model, handlers, modules),
-        programs: [...modules.values()]
-          .map((item) => item.parsed.ast?.program)
-          .filter((program) => program !== undefined),
+        hasJsonParser: projectHasJsonParser,
         resolveFunction: (source, expression) => {
           const owner = moduleByProgram.get(source.program);
           if (!owner) return null;
@@ -779,6 +942,7 @@ function extractGraph(
           responses: contracts.responses,
           numericPathParams: contracts.numericPathParams,
           queryParams: contracts.queryParams,
+          authRequired: routeHasAuth || undefined,
           routerId: target.id,
         });
       }
@@ -812,17 +976,29 @@ function extractGraph(
   const edgesByParent = new Map<string, MountEdge[]>();
   const routesByRouter = new Map<string, RawRoute[]>();
   for (const edge of mounts) {
-    edgesByParent.set(edge.parentId, [...(edgesByParent.get(edge.parentId) ?? []), edge]);
+    let list = edgesByParent.get(edge.parentId);
+    if (!list) {
+      list = [];
+      edgesByParent.set(edge.parentId, list);
+    }
+    list.push(edge);
   }
   for (const route of routes) {
-    routesByRouter.set(route.routerId, [...(routesByRouter.get(route.routerId) ?? []), route]);
+    let list = routesByRouter.get(route.routerId);
+    if (!list) {
+      list = [];
+      routesByRouter.set(route.routerId, list);
+    }
+    list.push(route);
   }
 
-  function walk(routerId: string, prefix: string, chain: string[]): void {
+  function walk(routerId: string, prefix: string, chain: string[], inheritedAuth = false): void {
+    const isAuth = inheritedAuth || routerAuthRequired.has(routerId);
     for (const route of routesByRouter.get(routerId) ?? []) {
       reachedRouteKeys.add(`${route.routerId}:${route.file}:${route.line}:${route.column}:${route.method}:${route.path}`);
       effectiveRoutes.push({
         ...route,
+        authRequired: isAuth || route.authRequired ? true : undefined,
         path: joinPaths(prefix, route.path),
       });
     }
@@ -841,7 +1017,26 @@ function extractGraph(
         continue;
       }
       for (const mountPrefix of edge.prefixes) {
-        walk(edge.childId, joinPaths(prefix, mountPrefix), [...chain, edge.childId]);
+        const joinedPrefix = joinPaths(prefix, mountPrefix);
+        if (routerMergeParams.get(edge.childId) === false) {
+          const childRoutes = routesByRouter.get(edge.childId) ?? [];
+          const parentParams = [...mountPrefix.matchAll(/:([A-Za-z0-9_]+)/g)].map((m) => m[1]!);
+          for (const paramName of parentParams) {
+            if (routerReadsParam(childRoutes, paramName)) {
+              diagnostics.push({
+                code: "EF207",
+                severity: "warning",
+                file: edge.file,
+                line: edge.line,
+                column: edge.column,
+                message: `Child router mounted at "${mountPrefix}" reads ":${paramName}" without { mergeParams: true }.`,
+                why: "Express isolates route parameters between parent and child routers unless mergeParams is enabled.",
+                suggestion: "Change express.Router() to express.Router({ mergeParams: true }) in the mounted child router.",
+              });
+            }
+          }
+        }
+        walk(edge.childId, joinedPrefix, [...chain, edge.childId], isAuth || edge.authRequired === true);
       }
     }
   }

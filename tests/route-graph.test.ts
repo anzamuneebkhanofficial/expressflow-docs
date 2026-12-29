@@ -160,4 +160,113 @@ describe("static Express route graph", () => {
     expect(remove?.responses?.[0]).toMatchObject({ status: "204" });
     expect(remove?.responses?.[0]).not.toHaveProperty("schema");
   });
+
+  it("resolves TypeScript path aliases when tsconfig.json defines paths", async () => {
+    const project = path.resolve("tests/fixtures/router-graph-ts-alias");
+    const result = await discoverProjectRoutes(project);
+
+    expect(result.routes.map((route) => `${route.method} ${route.path}`).sort()).toEqual([
+      "GET /api/v1/projects",
+      "POST /api/v1/projects",
+    ]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("emits EF207 when a child router reads a parent param without mergeParams: true", async () => {
+    const fs = await import("node:fs/promises");
+    const os = await import("node:os");
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "expressflow-ef207-"));
+    try {
+      await fs.writeFile(path.join(dir, "app.js"), [
+        'const express = require("express");',
+        'const child = require("./child");',
+        "const app = express();",
+        'app.use("/projects/:projectId/tasks", child);',
+        "module.exports = app;",
+      ].join("\n"));
+      await fs.writeFile(path.join(dir, "child.js"), [
+        'const express = require("express");',
+        "const router = express.Router();",
+        'router.get("/", (req, res) => {',
+        "  const id = Number(req.params.projectId);",
+        "  res.json({ id });",
+        "});",
+        "module.exports = router;",
+      ].join("\n"));
+
+      const result = await discoverProjectRoutes(dir);
+      expect(result.diagnostics).toEqual([
+        expect.objectContaining({
+          code: "EF207",
+          severity: "warning",
+          message: expect.stringContaining("mergeParams: true"),
+        }),
+      ]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("detects auth middleware and emits OpenAPI bearerAuth and 401", async () => {
+    const fs = await import("node:fs/promises");
+    const os = await import("node:os");
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "expressflow-auth-"));
+    try {
+      await fs.writeFile(path.join(dir, "app.js"), [
+        'const express = require("express");',
+        "const app = express();",
+        "function authenticate(_req, _res, next) { next(); }",
+        'app.get("/public", (_req, res) => res.json({ ok: true }));',
+        'app.get("/private", authenticate, (_req, res) => res.json({ secret: true }));',
+        "module.exports = app;",
+      ].join("\n"));
+
+      const result = await discoverProjectRoutes(dir);
+      const spec = routesToOpenApi(result.routes, "Auth API", "1.0.0", 4, result.diagnostics);
+      const pub = spec.paths["/public"]?.get as Record<string, unknown>;
+      const priv = spec.paths["/private"]?.get as Record<string, unknown>;
+
+      expect(pub.security).toBeUndefined();
+      expect(priv.security).toEqual([{ bearerAuth: [] }]);
+      expect(priv.responses).toHaveProperty("401");
+      expect((spec.components.securitySchemes as Record<string, unknown>)?.bearerAuth).toBeTruthy();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("scales cleanly to 60+ routes across nested routers", async () => {
+    const fs = await import("node:fs/promises");
+    const os = await import("node:os");
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "expressflow-scale-"));
+    try {
+      const resources = ["users", "products", "orders", "carts", "payments", "reviews", "coupons", "categories", "shipping", "invoices", "wishlist", "notifications"];
+      const appLines = ['const express = require("express");', "const app = express();", "app.use(express.json());"];
+      for (const name of resources) {
+        appLines.push(`const ${name}Router = require("./${name}.routes");`);
+        appLines.push(`app.use("/api/v1/${name}", ${name}Router);`);
+        await fs.writeFile(path.join(dir, `${name}.routes.js`), [
+          'const express = require("express");',
+          "const router = express.Router();",
+          'router.get("/", (_req, res) => res.json([]));',
+          'router.post("/", (_req, res) => res.status(201).json({ id: 1 }));',
+          'router.get("/:id", (_req, res) => res.json({ id: 1 }));',
+          'router.patch("/:id", (_req, res) => res.json({ id: 1 }));',
+          'router.delete("/:id", (_req, res) => res.sendStatus(204));',
+          "module.exports = router;",
+        ].join("\n"));
+      }
+      appLines.push("module.exports = app;");
+      await fs.writeFile(path.join(dir, "app.js"), appLines.join("\n"));
+
+      const result = await discoverProjectRoutes(dir);
+      expect(result.routes).toHaveLength(60);
+      expect(result.diagnostics).toEqual([]);
+      const spec = routesToOpenApi(result.routes, "Ecommerce API", "1.0.0", 4, result.diagnostics);
+      const opCount = Object.values(spec.paths).reduce((sum, item) => sum + Object.keys(item).length, 0);
+      expect(opCount).toBe(60);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });

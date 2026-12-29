@@ -26,6 +26,12 @@ export function routesToOpenApi(
   };
   const emittedOperations = new Map<string, { path: string; route: FoundRoute }>();
   const usedOperationIds = new Set<string>();
+  const reportedConflictKeys = new Set<string>(
+    (diagnostics ?? [])
+      .filter((diagnostic) => diagnostic.code === "EF204")
+      .map((diagnostic) => `${diagnostic.file}:${diagnostic.line}:${diagnostic.column}`),
+  );
+  let anyAuthRequired = false;
 
   for (const route of routes) {
     const mountPrefix = route.mountChain?.join("") ?? "";
@@ -51,11 +57,9 @@ export function routesToOpenApi(
         const operationKey = `${method}:${canonicalPath}`;
         const first = emittedOperations.get(operationKey);
         if (first) {
-          if (!diagnostics?.some((diagnostic) =>
-            diagnostic.code === "EF204" &&
-            diagnostic.file === route.file &&
-            diagnostic.line === route.line &&
-            diagnostic.column === route.column)) {
+          const conflictKey = `${route.file}:${route.line}:${route.column}`;
+          if (!reportedConflictKeys.has(conflictKey)) {
+            reportedConflictKeys.add(conflictKey);
             diagnostics?.push({
               code: "EF204",
               severity: "error",
@@ -134,12 +138,22 @@ export function routesToOpenApi(
           operationId = `${operationId}${suffix}`;
         }
         usedOperationIds.add(operationId);
+        if (route.authRequired) {
+          anyAuthRequired = true;
+          if (!responses["401"]) {
+            responses["401"] = {
+              description: "Authentication required",
+              "x-expressflow-evidence": "inferred",
+            };
+          }
+        }
         document.paths[openApiPath][method] = {
           operationId,
           summary,
           description: createDescription(method, openApiPath),
           tags: [tagFromPath(openApiPath)],
           parameters: parameterSchemas(openApiPath, route),
+          ...(route.authRequired ? { security: [{ bearerAuth: [] }] } : {}),
           ...(requestBody ? { requestBody } : {}),
           responses,
           "x-expressflow-evidence": "inferred",
@@ -156,6 +170,17 @@ export function routesToOpenApi(
     }),
   ))].sort();
   document.tags = tags.map((name) => ({ name }));
+  if (anyAuthRequired) {
+    document.components.securitySchemes = {
+      ...((document.components.securitySchemes as Record<string, unknown> | undefined) ?? {}),
+      bearerAuth: {
+        type: "http",
+        scheme: "bearer",
+        bearerFormat: "JWT",
+        "x-expressflow-evidence": "inferred",
+      },
+    };
+  }
   return document;
 }
 

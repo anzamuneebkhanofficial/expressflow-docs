@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2 - 2026-12-29
+
+- Removed unused `tinyglobby` dependency (`0` audit vulnerabilities).
+- Wired `oxc-resolver` and `get-tsconfig` into static route resolution to support TypeScript `paths` aliases (for example, `@/routes/...`) when configured in `tsconfig.json`.
+- Resolved methods on `module.exports = serviceObject` default exports and traced multi-hop service/repository error throws (for example, `404` on item endpoints).
+- Emitted `EF207` warnings when a mounted child router reads a parent `:param` without `{ mergeParams: true }`.
+- Detected common authentication middleware (`authenticate`, `requireAuth`, `verifyToken`, `protect`, `requireRole`, etc.) and emitted OpenAPI `components.securitySchemes.bearerAuth`, `security`, and inferred `401` responses.
+- Live-synced the global **API base URL** and **Authorize header** inputs to all rendered `cURL`, `JavaScript fetch`, and `Node.js` snippets.
+- Eliminated repeated project-wide AST scans for `express.json()` and `O(n²)` array copies/conflict checks; added a 60-route nested-router scale test.
+
 ## 0.2.1 - 2026-12-29
 
 - Added a loopback-only `POST /__expressflow-proxy` endpoint inside `preview` so local `Try request` calls avoid CORS errors without adding extra middleware to the API server.

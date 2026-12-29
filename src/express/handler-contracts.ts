@@ -38,6 +38,7 @@ export interface HandlerContractSource {
 export interface HandlerContractOptions {
   handlers?: HandlerContractSource[];
   programs?: unknown[];
+  hasJsonParser?: boolean;
   resolveFunction?: (
     source: HandlerContractSource,
     expression: unknown,
@@ -1018,6 +1019,34 @@ export function analyzeHandlerContracts(
     const resolveFunction = options.resolveFunction;
     if (typeof resolveFunction !== "function") continue;
     const resolveFunctionForSource = resolveFunction;
+    const visitedErrorFns = new Set<unknown>();
+    function traceServiceErrors(targetSource: HandlerContractSource, depth: number): void {
+      if (depth > 4 || visitedErrorFns.has(targetSource.functionNode)) return;
+      visitedErrorFns.add(targetSource.functionNode);
+      const fnNode = node(targetSource.functionNode);
+      if (!fnNode) return;
+      const fnGlobals = topLevelDeclarations(targetSource.program);
+      const fnLocal = new Map<string, unknown>();
+      for (const [k, v] of targetSource.parameterValues ?? []) fnLocal.set(k, v);
+      collectDeclarations(fnNode.body, fnLocal);
+      for (const response of collectThrownErrorResponses(fnNode.body, fnLocal, fnGlobals)) {
+        const key = `${response.status}:${JSON.stringify(response.schema ?? null)}`;
+        if (!responseMap.has(key)) responseMap.set(key, response);
+      }
+      function walkCalls(val: unknown): void {
+        const call = node(val);
+        if (!call) return;
+        if (call.type === "CallExpression") {
+          const inner = resolveFunctionForSource(targetSource, call.callee);
+          if (inner) traceServiceErrors(inner, depth + 1);
+        }
+        for (const child of children(call)) {
+          if (Array.isArray(child)) child.forEach(walkCalls);
+          else walkCalls(child);
+        }
+      }
+      walkCalls(fnNode.body);
+    }
     function findCalls(value: unknown): void {
       const call = node(value);
       if (!call) return;
@@ -1027,33 +1056,18 @@ export function analyzeHandlerContracts(
         const name = expressionName(callee) ?? "";
         const resolved = resolveFunctionForSource(source, callee);
         const resolvedNode = node(resolved?.functionNode);
-        if (resolved && resolvedNode && args.length > 0) {
+        if (resolved && resolvedNode) {
           const nested = bindFunctionSource(resolved, args, local, globals);
-          if (requestBodyExpression(args[0]) && /^(validate|parse|assert|check)/i.test(name)) {
+          if (args.length > 0 && requestBodyExpression(args[0]) && /^(validate|parse|assert|check)/i.test(name)) {
             validationSources.push(nested);
           }
-          if (queryObjectExpression(args[0])) {
+          if (args.length > 0 && queryObjectExpression(args[0])) {
             collectQueryParamsFromHelper(resolvedNode, queryParamMap);
-            const helperGlobals = topLevelDeclarations(nested.program);
-            const helperLocal = new Map<string, unknown>();
-            for (const [k, v] of nested.parameterValues ?? []) helperLocal.set(k, v);
-            collectDeclarations(resolvedNode.body, helperLocal);
-            for (const response of collectThrownErrorResponses(resolvedNode.body, helperLocal, helperGlobals)) {
-              const key = `${response.status}:${JSON.stringify(response.schema ?? null)}`;
-              if (!responseMap.has(key)) responseMap.set(key, response);
-            }
           }
           if (containsResponseCall(resolvedNode.body)) {
             sources.push(nested);
           } else {
-            const serviceGlobals = topLevelDeclarations(nested.program);
-            const serviceLocal = new Map<string, unknown>();
-            for (const [k, v] of nested.parameterValues ?? []) serviceLocal.set(k, v);
-            collectDeclarations(resolvedNode.body, serviceLocal);
-            for (const response of collectThrownErrorResponses(resolvedNode.body, serviceLocal, serviceGlobals)) {
-              const key = `${response.status}:${JSON.stringify(response.schema ?? null)}`;
-              if (!responseMap.has(key)) responseMap.set(key, response);
-            }
+            traceServiceErrors(nested, 1);
           }
         }
       }
@@ -1094,10 +1108,11 @@ export function analyzeHandlerContracts(
   const inferredRequired = [...new Set(inferredBodies.flatMap((contract) =>
     Array.isArray(contract.schema.required) ? contract.schema.required as string[] : [],
   ))].sort();
+  const jsonParserActive = options.hasJsonParser ?? usesJsonParser(options.programs ?? [program]);
   const requestBody = inferredBodies.length > 0
     ? {
         evidence: "inferred" as const,
-        contentType: inferredBodies.some((contract) => contract.contentType === "application/json")
+        contentType: jsonParserActive || inferredBodies.some((contract) => contract.contentType === "application/json")
           ? "application/json" as const
           : "unknown" as const,
         fields,
@@ -1112,7 +1127,7 @@ export function analyzeHandlerContracts(
     : fields.length > 0 || directBody.found
       ? {
           evidence: "clue" as const,
-          contentType: usesJsonParser(options.programs ?? [program])
+          contentType: jsonParserActive
             ? "application/json" as const
             : "unknown" as const,
           fields,

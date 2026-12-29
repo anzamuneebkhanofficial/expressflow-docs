@@ -21,6 +21,7 @@ export interface FoundRoute {
     description: string;
     schema: Record<string, unknown>;
   }>;
+  authRequired?: boolean;
 }
 
 function getString(node: unknown): string | null {

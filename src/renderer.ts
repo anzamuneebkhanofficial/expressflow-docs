@@ -586,41 +586,60 @@ export function renderOfflineHtml(spec: unknown): string {
       const requestBody = operation.requestBody?.content || {};
       const mediaType = Object.keys(requestBody)[0];
       const body = requestExample(operation);
-      const hasConfiguredBase = Boolean(spec.servers?.[0]?.url);
-      const configuredBase = spec.servers?.[0]?.url || '<set API base URL>';
+      const globalBaseVal = document.getElementById('global-base-url')?.value.trim() || '';
+      const globalAuthVal = document.getElementById('global-auth')?.value.trim() || '';
+      const hasConfiguredBase = Boolean(globalBaseVal || spec.servers?.[0]?.url);
+      const configuredBase = globalBaseVal || spec.servers?.[0]?.url || '<set API base URL>';
       const examplePath = pathForExample(path,operation);
-      let command = 'curl -X ' + method.toUpperCase() + ' "' + configuredBase + examplePath + '"';
-      let fetchOptions = '  method: "' + method.toUpperCase() + '"';
-      let nodeOptions = '  method: "' + method.toUpperCase() + '"';
-      if (body !== null) {
-        const serialized = JSON.stringify(body);
+      function buildSnippets(baseUrl, authValue) {
+        const effBase = baseUrl || spec.servers?.[0]?.url || '<set API base URL>';
+        const hdrs = {};
+        if (body !== null) hdrs['Content-Type'] = mediaType || 'application/json';
+        if (authValue) hdrs['Authorization'] = authValue;
+        let cmd = 'curl -X ' + method.toUpperCase() + ' "' + effBase + examplePath + '"';
+        for (const [k, v] of Object.entries(hdrs)) {
+          cmd += ' -H "' + k + ': ' + v + '"';
+        }
         const quote = String.fromCharCode(39);
-        command += ' -H "Content-Type: ' + (mediaType || 'application/json') + '" -d ' + quote + serialized + quote;
-        fetchOptions += ',\\n  headers: { "Content-Type": "' + (mediaType || 'application/json') + '" },';
-        fetchOptions += '\\n  body: JSON.stringify(' + serialized + ')';
-        nodeOptions = fetchOptions;
+        if (body !== null) cmd += ' -d ' + quote + JSON.stringify(body) + quote;
+        let opts = '  method: "' + method.toUpperCase() + '"';
+        if (Object.keys(hdrs).length) {
+          opts += ',\\n  headers: ' + JSON.stringify(hdrs);
+        }
+        if (body !== null) {
+          opts += ',\\n  body: JSON.stringify(' + JSON.stringify(body) + ')';
+        }
+        const noContent = Object.prototype.hasOwnProperty.call(operation.responses || {}, '204');
+        const fetchStr = 'const API_BASE_URL = ' + JSON.stringify(effBase) + ';\\n' +
+          'const response = await fetch(API_BASE_URL + "' + examplePath + '", {\\n' +
+          opts + '\\n});\\n' +
+          'const result = ' + (noContent
+            ? 'response.status === 204 ? undefined : await response.json();'
+            : 'await response.json();');
+        const nodeStr = 'const API_BASE_URL = ' + JSON.stringify(effBase) + ';\\n' +
+          'const response = await fetch(API_BASE_URL + "' + examplePath + '", {\\n' +
+          opts + '\\n});\\n' +
+          'console.log(response.status, await response.text());';
+        return { cmd, fetchStr, nodeStr };
       }
-      const noContent = Object.prototype.hasOwnProperty.call(operation.responses || {}, '204');
-      const fetchCode = 'const API_BASE_URL = ' + JSON.stringify(configuredBase) + ';\\n' +
-        'const response = await fetch(API_BASE_URL + "' + examplePath + '", {\\n' +
-        fetchOptions + '\\n});\\n' +
-        'const result = ' + (noContent
-          ? 'response.status === 204 ? undefined : await response.json();'
-          : 'await response.json();');
-      const nodeCode = 'const API_BASE_URL = ' + JSON.stringify(configuredBase) + ';\\n' +
-        'const response = await fetch(API_BASE_URL + "' + examplePath + '", {\\n' +
-        nodeOptions + '\\n});\\n' +
-        'console.log(response.status, await response.text());';
+      const initial = buildSnippets(configuredBase === '<set API base URL>' ? '' : configuredBase, globalAuthVal);
       const sampleBody = element('div','sample-body');
       const curlSection = element('section','');
       curlSection.append(element('h3','','cURL'));
-      const curlPre = element('pre',''); curlPre.textContent = command; curlSection.append(curlPre);
+      const curlPre = element('pre',''); curlPre.textContent = initial.cmd; curlPre.dataset.snippet = 'curl'; curlSection.append(curlPre);
       const fetchSection = element('section','');
       fetchSection.append(element('h3','','JavaScript fetch'));
-      const fetchPre = element('pre',''); fetchPre.textContent = fetchCode; fetchSection.append(fetchPre);
+      const fetchPre = element('pre',''); fetchPre.textContent = initial.fetchStr; fetchPre.dataset.snippet = 'fetch'; fetchSection.append(fetchPre);
       const nodeSection = element('section','');
       nodeSection.append(element('h3','','Node.js'));
-      const nodePre = element('pre',''); nodePre.textContent = nodeCode; nodeSection.append(nodePre);
+      const nodePre = element('pre',''); nodePre.textContent = initial.nodeStr; nodePre.dataset.snippet = 'node'; nodeSection.append(nodePre);
+      sample.updateSnippets = (baseUrl, authValue) => {
+        const next = buildSnippets(baseUrl, authValue);
+        curlPre.textContent = next.cmd;
+        fetchPre.textContent = next.fetchStr;
+        nodePre.textContent = next.nodeStr;
+      };
+      sample.classList.add('sample-snippets');
       if (!hasConfiguredBase) {
         sampleBody.append(element('p','try-note','Set api.baseUrl in expressflow.config.json before running these examples.'));
       }
@@ -996,12 +1015,21 @@ export function renderOfflineHtml(spec: unknown): string {
     document.getElementById('download-markdown').addEventListener('click',downloadMarkdown);
     document.getElementById('download-overrides').addEventListener('click',downloadOverrides);
     document.getElementById('share-docs').addEventListener('click',shareDocumentation);
+    function refreshLiveSnippets() {
+      const baseValue = document.getElementById('global-base-url')?.value.trim() || '';
+      const authValue = document.getElementById('global-auth')?.value.trim() || '';
+      for (const panel of root.querySelectorAll('.sample-snippets')) {
+        if (typeof panel.updateSnippets === 'function') panel.updateSnippets(baseValue, authValue);
+      }
+    }
     document.getElementById('global-base-url').addEventListener('input', event => {
       const value = event.target.value;
       for (const input of root.querySelectorAll('[data-role="base-url"]')) {
         input.value = value;
       }
+      refreshLiveSnippets();
     });
+    document.getElementById('global-auth').addEventListener('input', refreshLiveSnippets);
     updateHeader();
     renderTagFilters();
     draw('');
