@@ -331,7 +331,10 @@ describe("Contract inference, OpenAPI quality, and Express 5 paths", () => {
     expect(op.responses.default["x-expressflow-suggestion"]).toBeTruthy();
 
     const html = renderOfflineHtml(spec);
-    expect(html).toContain("Response unresolved");
+    expect(html).toContain("Missing response");
+    expect(html).toContain("Auto-detected");
+    expect(html).toContain("ef-field-");
+    expect(html).toContain("/__expressflow-proxy");
   });
 
   it("converts multiple Express 5 optional path segments and Express 4 mid-path optionals", () => {

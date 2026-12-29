@@ -138,16 +138,19 @@ export function renderOfflineHtml(spec: unknown): string {
       <span class="count" id="count"></span>
     </div>
     <details class="feature-help">
-      <summary>What downloads and sharing do</summary>
+      <summary>How to use this documentation</summary>
       <ul>
-        <li><strong>Offline HTML:</strong> a complete page you can open in a browser without hosting.</li>
-        <li><strong>OpenAPI JSON:</strong> the current API document for tools such as Swagger UI and Postman.</li>
-        <li><strong>Markdown:</strong> the current reference, including parameters, request bodies, response details, and examples.</li>
-        <li><strong>Export edits:</strong> a JSON overrides file to keep supported changes in your project and apply them on regeneration; it does not overwrite files.</li>
-        <li><strong>Share:</strong> sends or downloads an offline HTML file. It does not create a public link or host your docs.</li>
+        <li><strong>Find an endpoint:</strong> Use the search box or click a tag button below to filter routes.</li>
+        <li><strong>Status badges:</strong> <em>Verified</em> = confirmed in overrides; <em>Auto-detected</em> = read from code (double-check it); <em>Partial details</em> = basic clues only; <em>Missing response</em> = no response found yet.</li>
+        <li><strong>Set your API URL:</strong> Type your server address once (for example, <code>http://localhost:3000</code>) in the bar below. All Try request forms update automatically.</li>
+        <li><strong>Authentication:</strong> Paste your token (for example, <code>Bearer your-token</code>) in the Authorize box below. It stays in memory only.</li>
+        <li><strong>Test requests:</strong> Open any endpoint, expand <strong>Try request</strong>, check the sample fields, and click <strong>Send request</strong>. Local preview uses a built-in proxy so localhost requests avoid CORS errors.</li>
+        <li><strong>Download or share:</strong> Use the buttons above for offline HTML, OpenAPI JSON, Markdown, or editable overrides.</li>
       </ul>
     </details>
     <div class="auth-bar">
+      <label for="global-base-url" class="section-note">API base URL (optional):</label>
+      <input id="global-base-url" type="text" placeholder="http://localhost:3000" aria-label="Global API base URL">
       <label for="global-auth" class="section-note">Authorize header (optional, memory only):</label>
       <input id="global-auth" type="text" placeholder="Bearer your-token" aria-label="Global Authorization header">
     </div>
@@ -170,6 +173,7 @@ export function renderOfflineHtml(spec: unknown): string {
     let editMode = false;
     let lastSearch = '';
     let activeTag = '';
+    let fieldCounter = 0;
     const dirtyEditors = new Set();
 
     try {
@@ -194,7 +198,8 @@ export function renderOfflineHtml(spec: unknown): string {
       const title = spec.info?.title || 'API reference';
       document.title = title;
       document.getElementById('title').textContent = title;
-      document.getElementById('version').textContent = 'Version ' + (spec.info?.version || 'unknown');
+      document.getElementById('version').textContent = 'API Version ' + (spec.info?.version || 'unknown') +
+        (spec.info?.['x-expressflow-generator'] ? ' · ' + spec.info['x-expressflow-generator'] : '');
       document.getElementById('description').textContent = spec.info?.description || 'Generated from static analysis. Review inferred details before relying on them.';
     }
     function saveEdits() {
@@ -239,10 +244,15 @@ export function renderOfflineHtml(spec: unknown): string {
       return item;
     }
     function labeledField(labelText, value, placeholder, multiline, role) {
+      fieldCounter += 1;
+      const fieldId = 'ef-field-' + fieldCounter;
       const label = element('label','field');
+      label.htmlFor = fieldId;
       label.append(element('span','',labelText));
       const control = document.createElement(multiline ? 'textarea' : 'input');
       if (!multiline) control.type = 'text';
+      control.id = fieldId;
+      control.name = role || fieldId;
       control.value = value || '';
       if (placeholder) control.placeholder = placeholder;
       if (role) control.dataset.role = role;
@@ -486,32 +496,51 @@ export function renderOfflineHtml(spec: unknown): string {
       if (schema?.type === 'array') return schemaFields(schema.items);
       return Object.entries(schema?.properties || {}).map(([name, value]) => ({
         name,
-        type: value?.type || 'Type not proven',
+        type: value?.type || 'Not detected',
         required: Array.isArray(schema?.required) && schema.required.includes(name),
-        description: value?.description || 'No description supplied',
+        description: value?.description || 'No description added yet',
         example: value?.example
       }));
     }
-    function schemaExample(schema) {
-      if (schema?.enum?.length) return '<one of: ' + schema.enum.join(' | ') + '>';
-      if (schema?.type === 'array') return [schemaExample(schema.items)];
+    function sampleValue(name, schema) {
+      if (schema?.enum?.length) return schema.enum[0];
+      if (schema?.example !== undefined) return schema.example;
+      if (schema?.type === 'array') return [sampleValue(name, schema.items)];
       if (schema?.type === 'object') {
-        return Object.fromEntries(Object.entries(schema.properties || {}).map(([name,value]) => [
-          name,
-          schemaExample(value)
+        return Object.fromEntries(Object.entries(schema.properties || {}).map(([key, value]) => [
+          key,
+          sampleValue(key, value)
         ]));
       }
-      if (schema?.type === 'integer') return '<integer>';
-      if (schema?.type === 'number') return '<number>';
-      if (schema?.type === 'boolean') return '<boolean>';
-      if (schema?.format === 'date-time') return '<replace with a confirmed date-time>';
-      if (schema?.type === 'string') return '<string>';
-      return '<value>';
+      const key = String(name || '').toLowerCase();
+      if (schema?.type === 'boolean') return false;
+      if (schema?.type === 'integer') {
+        if (key === 'page') return 1;
+        if (key === 'limit') return 20;
+        if (key.includes('id')) return 123;
+        return 1;
+      }
+      if (schema?.type === 'number') return key.includes('price') || key.includes('amount') ? 19.99 : 1.5;
+      if (schema?.format === 'date-time' || key.includes('date') || key.endsWith('at')) return '2026-01-15T10:00:00Z';
+      if (key.includes('email')) return 'user@example.com';
+      if (key.includes('password')) return 'your-password-here';
+      if (key.includes('token')) return 'your-token-here';
+      if (key.includes('url') || key.includes('link')) return 'https://example.com';
+      if (key.includes('phone')) return '+1-555-0100';
+      if (key === 'name') return 'Example name';
+      if (key === 'title') return 'Sample title';
+      if (key.includes('description')) return 'Short description here';
+      if (key.includes('search') || key === 'q') return 'example';
+      if (key.includes('id')) return '123';
+      return schema?.type === 'string' ? 'example' : 'value';
+    }
+    function schemaExample(schema, name) {
+      return sampleValue(name || '', schema);
     }
     function addFields(parent, schema) {
       const fields = schemaFields(schema);
       if (!fields.length) {
-        parent.append(element('p', 'section-note', 'No field details were proven or supplied.'));
+        parent.append(element('p', 'section-note', 'No field details found in code yet.'));
         return;
       }
       const wrap = element('div', 'table-wrap');
@@ -534,17 +563,8 @@ export function renderOfflineHtml(spec: unknown): string {
       }
       table.append(head,body); wrap.append(table); parent.append(wrap);
     }
-    function templateFromSchema(schema) {
-      if (schema?.type === 'array') return [templateFromSchema(schema.items)];
-      if (schema?.type === 'object') {
-        return Object.fromEntries(Object.entries(schema.properties || {}).map(([name,value]) => [
-          name,
-          templateFromSchema(value)
-        ]));
-      }
-      if (schema?.enum?.length) return '<one of: ' + schema.enum.join(' | ') + '>';
-      if (schema?.format === 'date-time') return '<replace with a confirmed date-time>';
-      return '<replace with a confirmed ' + (schema?.type || 'value') + '>';
+    function templateFromSchema(schema, name) {
+      return sampleValue(name || '', schema);
     }
     function pathForExample(path, operation) {
       const route = path.replace(/\\{([^}]+)\\}/g, (_, name) => '<' + name + '>');
@@ -562,7 +582,7 @@ export function renderOfflineHtml(spec: unknown): string {
     }
     function sampleBlock(method, path, operation) {
       const sample = element('details','sample');
-      sample.append(element('summary','', 'Request examples (templates are not real values)'));
+      sample.append(element('summary','', 'Request examples (sample values — replace with your own data)'));
       const requestBody = operation.requestBody?.content || {};
       const mediaType = Object.keys(requestBody)[0];
       const body = requestExample(operation);
@@ -617,7 +637,11 @@ export function renderOfflineHtml(spec: unknown): string {
         ? 'The API base URL is prefilled from your ExpressFlow config. Requests run from this browser, so the API must allow this documentation origin through CORS.'
         : 'No API base URL is configured. Enter an absolute HTTP or HTTPS API URL before sending; requests run from this browser and may require CORS access.'));
       const fields = element('div','try-fields');
-      fields.append(labeledField('API base URL',spec.servers?.[0]?.url || '','For example, http://localhost:3000/api.',false,'base-url'));
+      const globalBaseInput = document.getElementById('global-base-url');
+      if (globalBaseInput && spec.servers?.[0]?.url && !globalBaseInput.value) {
+        globalBaseInput.value = spec.servers[0].url;
+      }
+      fields.append(labeledField('API base URL',(globalBaseInput?.value.trim() || spec.servers?.[0]?.url || ''),'For example, http://localhost:3000.',false,'base-url'));
       for (const parameter of operation.parameters || []) {
         if (parameter.in === 'path' || parameter.in === 'query') {
           const parameterField = labeledField(
@@ -729,10 +753,40 @@ export function renderOfflineHtml(spec: unknown): string {
             if (!headers.has('content-type')) headers.set('Content-Type','application/json');
             init.body = bodyText;
           }
-          const response = await fetch(url.toString(),init);
-          const responseText = await response.text();
-          result.textContent = response.status + ' ' + response.statusText +
-            (response.headers.get('content-type') ? '\\nContent-Type: ' + response.headers.get('content-type') : '') +
+          const isLoopbackPreview = (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost') &&
+            (url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '::1' || url.hostname === '[::1]') &&
+            (window.location.protocol === 'http:' || window.location.protocol === 'https:');
+          let statusLine = '';
+          let responseContentType = '';
+          let responseText = '';
+          if (isLoopbackPreview) {
+            const plainHeaders = {};
+            headers.forEach((v, k) => { plainHeaders[k] = v; });
+            const proxyRes = await fetch('/__expressflow-proxy', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                url: url.toString(),
+                method: init.method,
+                headers: plainHeaders,
+                body: init.body,
+              }),
+            });
+            const proxyData = await proxyRes.json();
+            if (!proxyRes.ok || proxyData.error) {
+              throw new Error(proxyData.error || ('Proxy failed with status ' + proxyRes.status));
+            }
+            statusLine = proxyData.status + ' ' + (proxyData.statusText || '');
+            responseContentType = proxyData.contentType || '';
+            responseText = proxyData.body || '';
+          } else {
+            const response = await fetch(url.toString(),init);
+            responseText = await response.text();
+            statusLine = response.status + ' ' + response.statusText;
+            responseContentType = response.headers.get('content-type') || '';
+          }
+          result.textContent = statusLine +
+            (responseContentType ? '\\nContent-Type: ' + responseContentType : '') +
             (responseText ? '\\n\\n' + responseText : '\\n\\nNo response body.');
         } catch (error) {
           const message = error instanceof TypeError
@@ -761,7 +815,7 @@ export function renderOfflineHtml(spec: unknown): string {
         Object.values(responses).some((response) => response?.['x-expressflow-evidence'] === 'inferred');
       const needsReview = hasClue || operation['x-expressflow-review'] === true ||
         Object.values(responses).some((response) => response?.['x-expressflow-evidence'] !== 'explicit');
-      summary.append(element('span','state',hasUnknown ? 'Response unresolved' : hasInferred ? 'Inferred — review' : needsReview ? 'Needs review' : 'Documented'));
+      summary.append(element('span','state',hasUnknown ? 'Missing response' : hasInferred ? 'Auto-detected' : needsReview ? 'Partial details' : 'Verified'));
       if (operation.summary) summary.append(element('span','summary-line',operation.summary));
       details.append(summary);
 
@@ -801,8 +855,8 @@ export function renderOfflineHtml(spec: unknown): string {
         const heading = element('h3','','Request body');
         const requestEvidence = operation.requestBody['x-expressflow-evidence'];
         heading.append(element('span','evidence',requestEvidence === 'explicit'
-          ? 'Documented'
-          : requestEvidence === 'inferred' ? 'Inferred — review' : 'Code clue — verify'));
+          ? 'Verified'
+          : requestEvidence === 'inferred' ? 'Auto-detected' : 'Partial details'));
         section.append(heading);
         if (operation.requestBody.description) section.append(element('p','section-note',operation.requestBody.description));
         for (const [mediaType, media] of Object.entries(operation.requestBody.content || {})) {
@@ -942,6 +996,12 @@ export function renderOfflineHtml(spec: unknown): string {
     document.getElementById('download-markdown').addEventListener('click',downloadMarkdown);
     document.getElementById('download-overrides').addEventListener('click',downloadOverrides);
     document.getElementById('share-docs').addEventListener('click',shareDocumentation);
+    document.getElementById('global-base-url').addEventListener('input', event => {
+      const value = event.target.value;
+      for (const input of root.querySelectorAll('[data-role="base-url"]')) {
+        input.value = value;
+      }
+    });
     updateHeader();
     renderTagFilters();
     draw('');

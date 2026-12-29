@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1 - 2026-12-29
+
+- Added a loopback-only `POST /__expressflow-proxy` endpoint inside `preview` so local `Try request` calls avoid CORS errors without adding extra middleware to the API server.
+- Read the documented API version from the target project's `package.json` when `expressflow.config.json` omits it, and display the `expressflow-docs` generator version separately.
+- Replaced technical status labels with plain English (`Verified`, `Auto-detected`, `Partial details`, `Missing response`) and added a collapsible **How to use this documentation** guide.
+- Added field-aware sample values for request and response previews (`email`, `password`, `token`, `id`, `name`, `title`, `url`, `phone`, `date-time`, `enum`, etc.).
+- Added a global **API base URL** input synced live to all `Try request` forms.
+- Added unique `id`, `name`, and `htmlFor` attributes to generated form fields for accessibility.
+- Added 1-level service error tracing for `throw new *Error(statusCode, ...)` inside called helpers.
+
 ## Unreleased
 
 - Resolved common static cross-file Express router mounts, including nested and

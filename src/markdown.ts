@@ -79,7 +79,7 @@ export function renderApiMarkdown(spec: unknown): string {
       const responses = asRecord(operation.responses);
       lines.push("**Responses**", "");
       if (!Object.keys(responses).length) {
-        lines.push("No response details documented.", "");
+        lines.push("No response details found yet.", "");
       }
       for (const [status, responseValue] of Object.entries(responses)) {
         const response = asRecord(responseValue);

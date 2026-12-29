@@ -26,6 +26,7 @@ import yazl from "yazl";
 
 interface ScanResult {
   project: string;
+  projectVersion?: string;
   expressVersion: string;
   filesScanned: number;
   routes: FoundRoute[];
@@ -34,13 +35,15 @@ interface ScanResult {
   contracts: ContractHints;
 }
 
-async function findProject(projectArg?: string): Promise<{ dir: string; expressVersion: string }> {
+async function findProject(projectArg?: string): Promise<{ dir: string; expressVersion: string; projectVersion?: string }> {
   const dir = path.resolve(projectArg ?? process.cwd());
   let expressVersion = "unknown";
+  let projectVersion: string | undefined;
 
   try {
     const packageText = await readFile(path.join(dir, "package.json"), "utf8");
     const packageJson = JSON.parse(packageText) as {
+      version?: string;
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
     };
@@ -48,11 +51,14 @@ async function findProject(projectArg?: string): Promise<{ dir: string; expressV
       packageJson.dependencies?.express ??
       packageJson.devDependencies?.express ??
       "unknown";
+    if (typeof packageJson.version === "string" && packageJson.version.trim()) {
+      projectVersion = packageJson.version.trim();
+    }
   } catch {
     // The project may not have package.json yet; scan results remain valid.
   }
 
-  return { dir, expressVersion };
+  return { dir, expressVersion, projectVersion };
 }
 
 async function scan(projectArg?: string): Promise<ScanResult> {
@@ -84,6 +90,7 @@ async function scan(projectArg?: string): Promise<ScanResult> {
   routes.push(...discovered.routes);
   return {
     project: path.basename(project.dir),
+    projectVersion: project.projectVersion,
     expressVersion: project.expressVersion,
     filesScanned: files.length,
     routes,
@@ -272,7 +279,77 @@ async function preview(outputDir: string, port = 4173): Promise<number> {
       response.end("Forbidden");
       return;
     }
-    const requestPath = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (request.method === "POST" && requestUrl.pathname === "/__expressflow-proxy") {
+      try {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of request) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.length;
+          if (total > 1024 * 1024) {
+            response.writeHead(413, { "Content-Type": "application/json; charset=utf-8" });
+            response.end(JSON.stringify({ error: "Request body exceeds 1 MB proxy limit." }));
+            return;
+          }
+          chunks.push(buf);
+        }
+        const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          url?: string;
+          method?: string;
+          headers?: Record<string, string>;
+          body?: string;
+        };
+        if (typeof payload.url !== "string" || !payload.url.trim()) {
+          response.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+          response.end(JSON.stringify({ error: "Missing target url." }));
+          return;
+        }
+        const targetUrl = new URL(payload.url);
+        if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
+          response.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+          response.end(JSON.stringify({ error: "Only HTTP and HTTPS target URLs are allowed." }));
+          return;
+        }
+        if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(targetUrl.hostname)) {
+          response.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+          response.end(JSON.stringify({ error: "Local preview proxy only forwards to loopback addresses (localhost / 127.0.0.1)." }));
+          return;
+        }
+        const method = String(payload.method ?? "GET").toUpperCase();
+        if (!["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"].includes(method)) {
+          response.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+          response.end(JSON.stringify({ error: `Unsupported HTTP method: ${method}` }));
+          return;
+        }
+        const forwardHeaders = new Headers();
+        for (const [key, value] of Object.entries(payload.headers ?? {})) {
+          if (["host", "origin", "referer", "content-length"].includes(key.toLowerCase())) continue;
+          if (typeof value === "string") forwardHeaders.set(key, value);
+        }
+        const upstream = await fetch(targetUrl.toString(), {
+          method,
+          headers: forwardHeaders,
+          body: !["GET", "HEAD"].includes(method) && typeof payload.body === "string"
+            ? payload.body
+            : undefined,
+          signal: AbortSignal.timeout(15000),
+        });
+        const upstreamText = await upstream.text();
+        response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({
+          status: upstream.status,
+          statusText: upstream.statusText,
+          contentType: upstream.headers.get("content-type") ?? "",
+          body: upstreamText,
+        }));
+      } catch (error) {
+        response.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      }
+      return;
+    }
+    const requestPath = requestUrl.pathname;
     const relative = requestPath === "/" ? "index.html" : decodeURIComponent(requestPath).replace(/^\/+/, "");
     const absolute = path.resolve(root, relative);
     if (absolute !== root && !absolute.startsWith(root + path.sep)) {
@@ -396,10 +473,11 @@ async function main(): Promise<number> {
   let spec = routesToOpenApi(
     result.routes,
     config?.project?.title || `${result.project} API`,
-    config?.project?.version || "1.0.0",
+    config?.project?.version || result.projectVersion || "1.0.0",
     expressMajorVersion(result.expressVersion),
     result.routeDiagnostics,
   );
+  (spec.info as Record<string, unknown>)["x-expressflow-generator"] = `expressflow-docs@${await getPackageVersion()}`;
   for (const diagnostic of result.routeDiagnostics.slice(priorDiagnosticCount)) {
     console.error(`${diagnostic.code} ${diagnostic.file}:${diagnostic.line}:${diagnostic.column} (${diagnostic.severity.toUpperCase()})`);
     console.error(`  ${diagnostic.message}`);

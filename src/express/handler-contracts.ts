@@ -1045,6 +1045,15 @@ export function analyzeHandlerContracts(
           }
           if (containsResponseCall(resolvedNode.body)) {
             sources.push(nested);
+          } else {
+            const serviceGlobals = topLevelDeclarations(nested.program);
+            const serviceLocal = new Map<string, unknown>();
+            for (const [k, v] of nested.parameterValues ?? []) serviceLocal.set(k, v);
+            collectDeclarations(resolvedNode.body, serviceLocal);
+            for (const response of collectThrownErrorResponses(resolvedNode.body, serviceLocal, serviceGlobals)) {
+              const key = `${response.status}:${JSON.stringify(response.schema ?? null)}`;
+              if (!responseMap.has(key)) responseMap.set(key, response);
+            }
           }
         }
       }

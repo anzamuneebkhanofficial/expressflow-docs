@@ -72,8 +72,8 @@ export function routesToOpenApi(
         const requestBody = route.requestBody
           ? {
               description: route.requestBody.evidence === "inferred"
-                ? "Fields and validation rules inferred from source. Review before treating them as a contract."
-                : "Fields observed in request.body. Confirm their types and requirements.",
+                ? "Auto-detected from your code. Please check before sharing."
+                : "Fields seen in request.body. Check types and required status.",
               required: route.requestBody.required,
               content: {
                 [route.requestBody.contentType === "application/json" ? "application/json" : "*/*"]: {
@@ -120,10 +120,10 @@ export function routesToOpenApi(
         );
         if (Object.keys(responses).length === 0) {
           responses.default = {
-            description: "No response could be resolved from this handler. Add a verified response in expressflow.overrides.json.",
+            description: "No response found in this handler yet. Add it in expressflow.overrides.json if needed.",
             "x-expressflow-evidence": "unknown",
-            "x-expressflow-reason": "No supported res.json(), res.send(), or res.sendStatus() pattern was found in the statically analyzed handler.",
-            "x-expressflow-suggestion": "Add an explicit response contract in expressflow.overrides.json or return responses using res.status(code).json(...).",
+            "x-expressflow-reason": "No res.json(), res.send(), or res.sendStatus() call was found while reading this handler.",
+            "x-expressflow-suggestion": "Add a response in expressflow.overrides.json, or return a response using res.status(code).json(...).",
           };
         }
         const summary = createSummary(method, openApiPath);

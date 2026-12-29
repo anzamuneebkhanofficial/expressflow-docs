@@ -1,6 +1,6 @@
 {
   "name": "expressflow-docs",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Generate reviewable, interactive API docs and OpenAPI from Express source code",
   "keywords": [
     "express",
@@ -40,8 +40,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@seriousme/openapi-schema-validator": "2.12.0",
     "@babel/parser": "8.1.9",
+    "@seriousme/openapi-schema-validator": "2.12.0",
     "get-tsconfig": "4.14.8",
     "ignore": "7.0.18",
     "oxc-resolver": "11.25.1",
